@@ -35,69 +35,67 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
-#app {
-  padding-bottom: 48px;
+/* La place des onglets et des boutons posés en bas. */
+.contenu-onglet {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 150px);
 }
 
-/* ---- En-tête et indicateur permanent ---- */
+/* ---- En-tête : le nom de l'écran, et l'état des échanges qui s'ouvre d'un appui ---- */
 
 .entete {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   background: var(--ardoise);
   color: var(--creme);
-  padding: calc(env(safe-area-inset-top, 0px) + 18px) 20px 16px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px;
 }
 
 .marque {
   margin: 0;
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: 4px;
+  letter-spacing: 2px;
   text-transform: uppercase;
-}
-
-/* « X notes à envoyer » — visible en permanence, sur tous les écrans. */
-.compteur {
-  display: inline-block;
-  margin-top: 8px;
-  font-size: 16px;
-  opacity: 0.75;
 }
 
 /* Version réellement servie : discrète, mais toujours là — c'est le seul moyen, depuis le
    téléphone, de savoir si une mise à jour est bien arrivée. */
 .version {
-  float: right;
-  margin-top: 10px;
   font-size: 13px;
   opacity: 0.5;
 }
 
-.compteur-actif {
-  opacity: 1;
-  font-weight: 600;
-  background: rgba(243, 237, 227, 0.16);
+.etat-echanges {
+  margin-left: auto;
+  min-height: 44px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--creme);
+  background: rgba(243, 237, 227, 0.1);
+  border: none;
   border-radius: 999px;
-  padding: 4px 14px;
+  padding: 6px 14px;
+  cursor: pointer;
 }
 
-/* ---- Onglets : trois cibles larges ---- */
-
-/* Le bloc COLLANT : onglets + bandeau du projet courant (avenant A1). Le fond plein et
-   l'ombre de recouvrement mangent l'interstice sous-pixel qui dessinait une barre fine
-   parasite en remontant (avenant A5). */
-.colle {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  background: var(--ardoise);
-  box-shadow: 0 -2px 0 var(--ardoise);
+.etat-echanges-actif {
+  font-weight: 600;
+  background: rgba(243, 237, 227, 0.26);
 }
+
+/* ---- Onglets : en bas, sous le pouce ---- */
 
 .onglets {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
   display: flex;
-  background: var(--ardoise);
-  padding: 0 12px;
   gap: 6px;
+  background: var(--ardoise);
+  padding: 0 12px env(safe-area-inset-bottom, 0px);
 }
 
 .onglet {
@@ -108,14 +106,351 @@ body {
   color: rgba(243, 237, 227, 0.7);
   background: none;
   border: none;
-  border-bottom: 4px solid transparent;
-  padding: 16px 4px;
+  border-top: 4px solid transparent;
+  padding: 14px 4px 16px;
   cursor: pointer;
 }
 
 .onglet-actif {
   color: var(--creme);
-  border-bottom-color: var(--sauge);
+  border-top-color: var(--sauge);
+}
+
+/* ---- Barre d'un écran posé par-dessus : note, échanges, liaison ---- */
+
+.barre-haut {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  background: var(--ardoise);
+  color: var(--creme);
+  padding: env(safe-area-inset-top, 0px) 10px 0 4px;
+}
+
+.barre-retour {
+  width: 52px;
+  height: 52px;
+  font: inherit;
+  font-size: 26px;
+  line-height: 1;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.barre-titre {
+  flex: 1;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+#etat-note,
+.barre-mention {
+  font-size: 15px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.barre-bouton {
+  min-height: 44px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: inherit;
+  background: rgba(243, 237, 227, 0.14);
+  border: none;
+  border-radius: 999px;
+  padding: 6px 16px;
+  cursor: pointer;
+}
+
+.barre-bouton[aria-pressed="true"] {
+  background: var(--sauge);
+}
+
+/* ---- Les notes : recherche, filtres, cartes ---- */
+
+.champ-recherche {
+  margin-top: 16px;
+  background: var(--papier);
+}
+
+.filtres {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: 12px -16px 0;
+  padding: 2px 16px;
+  scrollbar-width: none;
+}
+
+.filtres .pastille {
+  flex: none;
+  padding: 9px 16px;
+}
+
+.grille-notes {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* `min-width: 0` : un mot interminable élargirait sinon sa colonne aux dépens de l'autre. */
+.colonne-notes {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.carte-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  color: var(--encre);
+  background: var(--papier);
+  border: 1px solid var(--trait);
+  border-radius: 14px;
+  padding: 14px;
+  cursor: pointer;
+}
+
+.carte-titre,
+.carte-suite {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.carte-titre {
+  -webkit-line-clamp: 5;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.carte-suite {
+  -webkit-line-clamp: 7;
+  white-space: pre-line;
+  font-size: 15px;
+  line-height: 1.45;
+  color: rgba(38, 40, 42, 0.7);
+}
+
+.carte-bas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: rgba(38, 40, 42, 0.62);
+}
+
+.carte-bas:empty {
+  display: none;
+}
+
+.carte-projet::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--teinte);
+}
+
+.carte-epingle {
+  font-weight: 700;
+  color: var(--ardoise);
+}
+
+.notes-vide {
+  margin: 40px 0;
+  text-align: center;
+  color: rgba(38, 40, 42, 0.55);
+}
+
+#liste-notes > .bouton {
+  margin-top: 18px;
+}
+
+.titre-archives {
+  margin: 26px 0 0;
+}
+
+/* « + » et le micro, posés au-dessus des onglets. */
+.boutons-flottants {
+  position: fixed;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 78px);
+  z-index: 6;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.flottant {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  font: inherit;
+  font-size: 38px;
+  font-weight: 400;
+  line-height: 1;
+  color: #ffffff;
+  background: var(--sauge);
+  border: none;
+  border-radius: 20px;
+  box-shadow: 0 4px 16px rgba(38, 40, 42, 0.32);
+  cursor: pointer;
+}
+
+.flottant-micro {
+  width: 56px;
+  height: 56px;
+  color: var(--ardoise);
+  background: var(--papier);
+}
+
+/* ---- Une note ouverte ---- */
+
+.page-note {
+  padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 100px);
+}
+
+.choix-projet {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 0 8px 12px 0;
+  background: color-mix(in srgb, var(--teinte) 16%, #ffffff);
+  border-radius: 999px;
+  padding: 0 14px;
+}
+
+.choix-projet-point {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--teinte);
+}
+
+.choix-projet select {
+  min-width: 0;
+  min-height: 46px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--encre);
+  background: none;
+  border: none;
+}
+
+.bloc > .choix-projet {
+  margin: 0;
+}
+
+.note-lue {
+  font-size: 18px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* Les outils suivent la frappe : une seule ligne, collée sous la barre. */
+.page-note .rangee-outils-riche {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  z-index: 4;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  margin: 0 -16px 8px;
+  padding: 6px 16px;
+  background: var(--creme);
+  scrollbar-width: none;
+}
+
+/* Les gestes de la note, en bas : clavier ouvert, il les recouvre, et la page reste au texte. */
+.actions-note {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  background: var(--papier);
+  border-top: 1px solid var(--trait);
+  padding: 0 4px env(safe-area-inset-bottom, 0px);
+}
+
+.actions-note button {
+  flex: 1 1 auto;
+  min-height: 60px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ardoise);
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+.actions-note .action-danger {
+  color: var(--brique);
+}
+
+/* Micro ouvert : cela se voit, et un appui l'arrête. */
+.temoin-dictee {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  z-index: 6;
+  min-height: 60px;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--brique);
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 6px 24px rgba(38, 40, 42, 0.35);
+  cursor: pointer;
+}
+
+.temoin-point {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: ecoute 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes ecoute {
+  to {
+    opacity: 0.25;
+  }
+}
+
+.segments-projets {
+  margin-top: 16px;
 }
 
 /* ---- Blocs : c'est la GROSSE séparation entre les sujets ---- */
@@ -155,21 +490,6 @@ body {
   margin: 0 0 14px;
   font-size: 16px;
   color: rgba(38, 40, 42, 0.65);
-}
-
-.avertissement {
-  margin: 0 0 14px;
-  padding: 12px 14px;
-  background: rgba(194, 162, 75, 0.16);
-  border-radius: 12px;
-  font-size: 16px;
-  line-height: 1.45;
-}
-
-/* Le message porte son propre bouton d'import : la spec demande qu'il PROPOSE l'import,
-   pas seulement qu'il dise où aller le chercher. */
-.avertissement-texte {
-  margin: 0 0 12px;
 }
 
 code {
@@ -308,107 +628,7 @@ code {
   background: color-mix(in srgb, var(--teinte, #8a8f94) 30%, #ffffff);
 }
 
-.pastille-sans {
-  --teinte: #8a8f94;
-}
-
-/* ---- La file des notes ---- */
-
-.note {
-  border: 1px solid var(--trait);
-  border-radius: 14px;
-  padding: 14px 16px;
-  margin-bottom: 14px;
-}
-
-.note:last-child {
-  margin-bottom: 0;
-}
-
-.note-figee {
-  background: rgba(38, 40, 42, 0.035);
-  border-style: dashed;
-}
-
-.note-haut {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 14px;
-  color: rgba(38, 40, 42, 0.5);
-}
-
-.note-cible {
-  font-weight: 600;
-  color: var(--ardoise);
-}
-
-.note-titre {
-  margin: 8px 0 0;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.note-apercu {
-  margin: 4px 0 0;
-  font-size: 16px;
-  color: rgba(38, 40, 42, 0.62);
-}
-
-.note-etat {
-  margin: 10px 0 0;
-  font-size: 14px;
-  color: rgba(38, 40, 42, 0.45);
-}
-
-.note-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-/* Sélection des notes à renvoyer : cible large (toute la ligne est cliquable) et case
-   assez grosse pour le pouce. */
-.note-choix {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 8px 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ardoise);
-  cursor: pointer;
-}
-
-.note-choix input {
-  width: 26px;
-  height: 26px;
-  accent-color: var(--sauge);
-  flex-shrink: 0;
-}
-
-.note-choisie {
-  border-color: var(--sauge);
-  border-style: solid;
-  background: rgba(124, 155, 134, 0.12);
-}
-
-.barre-selection {
-  position: sticky;
-  bottom: 0;
-  background: var(--papier);
-  padding-top: 10px;
-  margin-top: 4px;
-  box-shadow: 0 -8px 12px -8px rgba(38, 40, 42, 0.25);
-}
-
-.note-actions .bouton {
-  margin-top: 0;
-  padding: 13px 16px;
-  font-size: 16px;
-}
+/* ---- Échanges avec le PC ---- */
 
 .indicateur {
   margin: 0 0 8px;
@@ -765,10 +985,23 @@ code {
   pointer-events: none;
 }
 
-/* La saisie libre garde ses sept lignes : c'est l'écran où l'on écrit vraiment, et le
-   choix du projet doit rester atteignable sans faire défiler. */
+/* La page d'une note : le texte grandit, c'est la page qui défile. */
 .saisie-note {
-  min-height: 196px;
+  min-height: 46vh;
+  max-height: none;
+  padding: 2px 0 14px;
+  background: none;
+  border: none;
+  border-radius: 0;
+}
+
+.saisie-note:focus {
+  outline: none;
+}
+
+.saisie-note.saisie-riche-vide::before {
+  left: 0;
+  top: 2px;
 }
 
 /* Sept outils sur un écran de téléphone : ils s'enroulent plutôt que de se serrer. */
@@ -904,8 +1137,13 @@ code {
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  /* Au-dessus des onglets, des gestes de la note et de la barre d'enregistrement. */
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 92px);
   z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
   background: var(--encre);
   color: var(--creme);
   border-radius: 14px;
@@ -915,11 +1153,20 @@ code {
   box-shadow: 0 6px 24px rgba(38, 40, 42, 0.35);
 }
 
-/* ---- Notes typées (SPEC du 06-08-2026) : sélecteur de genre et fiches ---- */
-
-.bloc-segments {
-  padding: 14px;
+.message-annuler {
+  flex: none;
+  min-height: 44px;
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  background: rgba(243, 237, 227, 0.2);
+  border: none;
+  border-radius: 10px;
+  padding: 6px 16px;
+  cursor: pointer;
 }
+
+/* ---- Notes typées (SPEC du 06-08-2026) : les fiches ---- */
 
 .segments {
   display: flex;
@@ -942,16 +1189,6 @@ code {
 .segment-actif {
   background: var(--sauge);
   color: #ffffff;
-}
-
-.segment:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.explication-segments {
-  margin: 12px 2px 0;
-  font-size: 15px;
 }
 
 /* Champs des fiches Ticket/Idée — même peau que la grande saisie. */
@@ -1028,7 +1265,7 @@ code {
   accent-color: var(--sauge);
 }
 
-/* Badges de la file : une note qui deviendra ticket ou idée se voit d'un coup d'œil. */
+/* Une note qui deviendra ticket ou idée se voit d'un coup d'œil. */
 .badge-genre {
   font-size: 12px;
   font-weight: 700;
@@ -1066,64 +1303,6 @@ code {
 }
 
 /* ---- Avenant du 06-08-2026 : bandeau projet, validation, grille des colonnes ---- */
-
-/* A1 — le projet courant, visible sur tous les écrans, collé sous les onglets. */
-.bandeau-projet {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--creme);
-  background: rgba(0, 0, 0, 0.18);
-  border: none;
-  padding: 9px 16px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.bandeau-projet-libelle {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 1.4px;
-  text-transform: uppercase;
-  color: rgba(243, 237, 227, 0.55);
-}
-
-.bandeau-projet-point {
-  flex: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--teinte, #8a8f94);
-  box-shadow: 0 0 0 2px rgba(243, 237, 227, 0.25);
-}
-
-.bandeau-projet-nom {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.bandeau-projet-sans .bandeau-projet-nom {
-  color: rgba(243, 237, 227, 0.65);
-  font-weight: 600;
-}
-
-/* A3 — le bandeau de succès de l'écran Écrire : l'enregistrement se VOIT. */
-.bandeau-succes {
-  margin-top: 22px;
-  padding: 16px 18px;
-  border-radius: 14px;
-  background: var(--sauge);
-  color: #ffffff;
-  font-size: 17px;
-  font-weight: 700;
-  box-shadow: 0 2px 10px rgba(38, 40, 42, 0.12);
-}
 
 /* A4 — les couleurs de validation classiques sur le message fugace. */
 .message-erreur {
@@ -1178,11 +1357,6 @@ code {
 
 .barre-action .bouton-doux {
   flex: 1;
-}
-
-/* B2 — le message flottant remonte au-dessus de la barre d'action sur l'écran Écrire. */
-.message-au-dessus {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 92px);
 }
 
 /* B1 — l'état des notifications, lisible sur le téléphone. */
@@ -1732,4 +1906,9 @@ code {
   font-size: 17px;
   line-height: 1;
   padding: 0;
+}
+
+/* Sur la liste des notes, le message se pose au-dessus de « + » et du micro. */
+body:has(.boutons-flottants) .message {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 158px);
 }

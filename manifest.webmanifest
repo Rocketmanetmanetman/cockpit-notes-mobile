@@ -1,7 +1,7 @@
 {
   "name": "Notes — Cockpit",
   "short_name": "Notes",
-  "description": "Prise de notes rattachées aux projets du Cockpit, hors-ligne, avec consultation des backlogs.",
+  "description": "Notes du Cockpit, hors-ligne et les mêmes que sur le PC, avec les projets et les courses.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

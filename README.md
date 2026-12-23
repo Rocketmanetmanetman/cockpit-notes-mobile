@@ -1,6 +1,7 @@
 # `mobile/` — l'application de notes du téléphone
 
-PWA de saisie de notes rattachées aux projets du Cockpit. Elle vit **dans ce dépôt** et se
+Les notes du Cockpit sur le téléphone : les mêmes que sur le PC, corrigées des deux côtés. Et,
+en consultation, les projets et les courses. L'application vit **dans ce dépôt** et se
 publie par **GitHub Pages**. Le pont avec le PC est **un dossier** Google Drive. L'application
 ne parle qu'à **un relais privé**, un petit script qui lit et dépose des fichiers dans ce seul
 dossier, et seulement après avoir collé un code de liaison sur le téléphone. Sans liaison,
@@ -11,20 +12,24 @@ de liaison ne s'écrivent jamais ici : ces fichiers sont publics.
 
 ## Avec la liaison
 
-Notes et courses partent dès qu'elles sont enregistrées (ou au retour du réseau) ; projets,
-backlogs et courses du PC arrivent tout seuls tant que l'application est ouverte.
+Une note part quand on la referme, quand l'application passe derrière, ou après dix secondes
+sans frappe (ou au retour du réseau). Notes, projets, backlogs et courses du PC arrivent tout
+seuls tant que l'application est ouverte.
+
+Même note corrigée des deux côtés : **la plus récente gagne**, selon l'heure de modification.
+La version qui perd est gardée par le PC.
 
 ## Sans liaison, ou si le relais tombe
 
 1. Tu écris des notes sur le téléphone, hors-ligne. Chacune porte un UUID et se range dans
    une file locale (IndexedDB).
-2. « Envoyer » fabrique **un fichier de lot** que le téléphone télécharge. Tu le déposes
+2. « Envoyer » (derrière l'état des échanges, en haut à droite) fabrique **un fichier de lot** que le téléphone télécharge. Tu le déposes
    toi-même dans le dossier Google Drive du Cockpit.
 3. Sur le PC, « Google Drive pour ordinateur » monte ce dossier en dossier local. Le
-   Cockpit le lit, te montre ce qui va entrer, et l'importe sur ton clic.
+   Cockpit le lit tout seul.
 
-Dans l'autre sens, le Cockpit écrit deux fichiers dans le même dossier — `projets.json`
-(les projets à proposer) et `backlogs.json` (l'instantané des backlogs) — que tu charges
+Dans l'autre sens, le Cockpit écrit dans le même dossier `notes.json`, `projets.json` (les
+projets à proposer) et `backlogs.json` (l'instantané des backlogs), que tu charges
 sur le téléphone avec le sélecteur de fichier.
 
 ---
@@ -102,7 +107,7 @@ npx vite mobile --port 5174 --strictPort
 | Fichier | Rôle |
 |---|---|
 | `core.js` | **Logique pure** : dates, UUID, contrat de fichiers, lecture des référentiels. Sans état, sans DOM, sans stockage — c'est ce qui la rend testable seule. |
-| `store.js` | **Stockage** IndexedDB. Rien n'est jamais purgé ; une note envoyée est figée, et le garde-fou est ici, pas dans l'interface. |
+| `store.js` | **Stockage** IndexedDB. Rien n'est jamais purgé : une note supprimée change d'état. Toute écriture de note passe par `ecrireNote`, qui la date après la version corrigée. |
 | `app.js` | **Interface** : un état unique, un rendu complet, une délégation d'événements. |
 | `sw.js` | Service worker hors-ligne. **Ne touche jamais IndexedDB.** |
 | `tests.html` | Harnais de tests de `core.js` (ouvrir la page : le bilan est en haut). |
@@ -110,7 +115,7 @@ npx vite mobile --port 5174 --strictPort
 
 ---
 
-## Le contrat de fichiers (figé, version 1)
+## Le contrat de fichiers
 
 C'est le pivot : tant qu'il est respecté, chaque côté peut être réécrit entièrement.
 
@@ -120,7 +125,7 @@ alphabétique des noms est l'ordre chronologique).
 ```json
 {
   "format": "cockpit-notes-lot",
-  "version": 1,
+  "version": 3,
   "lot": "<uuid du lot>",
   "genere_le": "AAAA-MM-JJ HH:MM:SS",
   "notes": [
@@ -130,17 +135,26 @@ alphabétique des noms est l'ordre chronologique).
       "date": "AAAA-MM-JJ",
       "cible": "proj:3",
       "cible_nom": "Musique",
-      "cree_le": "AAAA-MM-JJ HH:MM:SS"
+      "cree_le": "AAAA-MM-JJ HH:MM:SS",
+      "genre": "note",
+      "charge": null,
+      "modifie_le": "AAAA-MM-JJTHH:MM:SS.mmmZ",
+      "epinglee": false,
+      "etat": "active"
     }
   ]
 }
 ```
 
-`cible` vaut `null` pour une note sans projet. Un lot peut recontenir des notes déjà
-envoyées : le PC dédoublonne par UUID.
+`cible` vaut `null` pour une note sans projet. `genre` : `note`, `ticket` ou `idee`, et `charge`
+porte alors la fiche. `etat` : `active`, `archivee` ou `corbeille`. Un lot peut recontenir des
+notes déjà envoyées : le PC compare les heures, il ne crée jamais de doublon. Les versions 1
+et 2, d'avant le 23-12-2026, n'avaient pas les trois derniers champs.
 
-**Référentiels — PC → téléphone.** `projets.json` (`format: "cockpit-projets"`) et
-`backlogs.json` (`format: "cockpit-backlogs"`), version 1, réécrits à chaque génération.
+**PC → téléphone.** `projets.json` (`format: "cockpit-projets"`), `backlogs.json`
+(`cockpit-backlogs`) et `notes.json` (`cockpit-notes`), version 1, réécrits à chaque
+génération. `notes.json` porte les notes actives et archivées en entier, et la corbeille réduite
+à `{ uuid, modifie_le }`. Une note absente du fichier n'est **jamais** effacée du téléphone.
 
 Règles communes : JSON UTF-8 indenté, **champs inconnus ignorés**, **version non comprise
 refusée proprement** — jamais ingérée à moitié.

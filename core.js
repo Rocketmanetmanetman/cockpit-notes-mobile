@@ -14,7 +14,10 @@
   var FORMAT_LOT = 'cockpit-notes-lot';
   var FORMAT_PROJETS = 'cockpit-projets';
   var FORMAT_BACKLOGS = 'cockpit-backlogs';
+  var FORMAT_NOTES = 'cockpit-notes';
   var VERSION = 1;
+  // Le lot a sa version à lui : 3 depuis que les notes se corrigent des deux côtés.
+  var VERSION_LOT = 3;
 
   // Trait de séparation inséré DANS le corps de la note (D5). Il voyage avec le texte :
   // le PC le voit tel quel, et le fichier disque le montre comme une ligne de tirets.
@@ -122,45 +125,42 @@
     return !!n && (n.genre === 'ticket' || n.genre === 'idee');
   }
 
-  // Construit l'objet conforme au contrat. Il ne recopie QUE les champs du contrat : le
-  // compteur de tri interne (`seq`) ne fuite jamais dans le lot.
-  //
-  // **Version 2 dès qu'une note est typée, 1 sinon** (§3.1) : un Cockpit pas encore mis à
-  // jour refuse un lot typé avec son message de version au lieu d'aplatir un ticket en
-  // note libre — et les lots tout-libres restent lisibles partout pendant la fenêtre où
-  // téléphone (mis à jour tout seul par Pages) et PC (par installateur) divergent.
+  // Construit l'objet conforme au contrat. Il ne recopie QUE les champs du contrat : ce qui
+  // sert au téléphone seul (`transmis_le`) ne part jamais.
   function buildLot(notes, lotUuid, genereLe) {
-    notes = notes || [];
     return {
       format: FORMAT_LOT,
-      version: notes.some(noteTypee) ? 2 : VERSION,
+      version: VERSION_LOT,
       lot: lotUuid,
       genere_le: genereLe,
-      notes: notes.map(function (n) {
-        var sortie = {
+      notes: (notes || []).map(function (n) {
+        return {
           uuid: n.uuid,
           texte: n.texte,
           date: n.date,
           cible: n.cible || null,
           cible_nom: n.cible_nom || '',
           cree_le: n.cree_le || null,
+          genre: noteTypee(n) ? n.genre : 'note',
+          charge: noteTypee(n) ? n.charge || null : null,
+          modifie_le: n.modifie_le || null,
+          epinglee: n.epinglee === true,
+          etat: n.etat || 'active',
         };
-        if (noteTypee(n)) {
-          sortie.genre = n.genre;
-          sortie.charge = n.charge || null;
-        }
-        return sortie;
       }),
     };
   }
 
+  // Un emoji coupé en deux rendrait tout le fichier illisible au PC, les autres notes avec.
   function lotJson(lot) {
-    return JSON.stringify(lot, null, 2);
+    return JSON.stringify(lot, function (cle, valeur) {
+      return typeof valeur === 'string' && valeur.toWellFormed ? valeur.toWellFormed() : valeur;
+    }, 2);
   }
 
   // ---- Les référentiels (PC → téléphone) ----
 
-  // Reconnaît SEUL lequel des deux fichiers il reçoit, à son en-tête : Julien n'a pas à
+  // Reconnaît SEUL lequel de ses fichiers il reçoit, à son en-tête : on n'a pas à
   // choisir un type avant d'ouvrir le fichier. Renvoie toujours un objet de forme stable.
   function parseReferentiel(texte) {
     var brut;
@@ -174,11 +174,12 @@
     }
     var genre = brut.format === FORMAT_PROJETS ? 'projets'
       : brut.format === FORMAT_BACKLOGS ? 'backlogs'
-        : null;
+        : brut.format === FORMAT_NOTES ? 'notes'
+          : null;
     if (!genre) {
       return {
         ok: false,
-        erreur: "Ce fichier n'est pas un référentiel du Cockpit (projets.json ou backlogs.json).",
+        erreur: "Ce fichier ne vient pas du Cockpit (projets.json, backlogs.json ou notes.json).",
       };
     }
     if (brut.version !== VERSION) {
@@ -188,6 +189,15 @@
         erreur:
           'Ce fichier est en version ' + brut.version + ', que cette application ne comprend pas. ' +
           'Mets à jour l\'application avant de le charger.',
+      };
+    }
+    if (genre === 'notes') {
+      return {
+        ok: true,
+        genre: genre,
+        genere_le: brut.genere_le || '',
+        notes: Array.isArray(brut.notes) ? brut.notes : [],
+        corbeille: Array.isArray(brut.corbeille) ? brut.corbeille : [],
       };
     }
     var liste = Array.isArray(brut.projets) ? brut.projets : [];
@@ -201,6 +211,162 @@
       // l'écran retombe alors sur la colonne RDV propre à chaque projet.
       rdv: Array.isArray(brut.rdv) ? brut.rdv : [],
     };
+  }
+
+  // ---- Les notes vivantes (23-12-2026) ----
+  //
+  // Une note se corrige sur le téléphone et sur le PC. À deux versions, **la plus récente
+  // gagne**, selon `modifie_le` : une heure UTC à la milliseconde, qui se compare comme une
+  // chaîne. `transmis_le` est la version que le PC a déjà reçue ou donnée : une note est à
+  // envoyer tant que les deux diffèrent.
+
+  // Toujours APRÈS la version qu'on corrige : une horloge en retard ferait sinon perdre une
+  // correction pourtant plus récente.
+  function heureApres(precedente) {
+    var maintenant = new Date().toISOString();
+    if (!precedente || maintenant > precedente) return maintenant;
+    return new Date(Date.parse(precedente) + 1).toISOString();
+  }
+
+  function aEnvoyer(n) {
+    return n.modifie_le !== n.transmis_le;
+  }
+
+  // Une note écrite avant cette version. Déjà envoyée : c'est le PC qui sait ce qu'elle est
+  // devenue (rangée, jetée), elle prendra la sienne quelle que soit son heure. En attendant, elle
+  // se montre dans les archives : remettre en avant tout ce qui a été jeté tromperait. Jamais
+  // envoyée : elle part, datée de son écriture.
+  function mettreNoteANiveau(n, envoyee) {
+    if (typeof n.modifie_le === 'string') return n;
+    var ecrite = envoyee ? NaN : Date.parse(String(n.cree_le || '').replace(' ', 'T'));
+    return Object.assign({}, n, {
+      genre: noteTypee(n) ? n.genre : 'note',
+      charge: noteTypee(n) ? n.charge || null : null,
+      epinglee: false,
+      etat: envoyee ? 'archivee' : 'active',
+      modifie_le: envoyee ? '' : (isNaN(ecrite) ? new Date() : new Date(ecrite)).toISOString(),
+      transmis_le: '',
+    });
+  }
+
+  // Ce que les notes du PC changent ici. Rend les seules notes à réécrire. À heure égale le PC
+  // l'emporte ; une note absente de son fichier n'est JAMAIS touchée.
+  function fusionnerNotes(locales, duPc, corbeille) {
+    var ici = {};
+    locales.forEach(function (n) { ici[n.uuid] = n; });
+    var changees = [];
+    function battue(locale, venue) {
+      return !locale || (venue.modifie_le >= locale.modifie_le &&
+        (venue.modifie_le !== locale.modifie_le || aEnvoyer(locale) || !memeNote(locale, venue)));
+    }
+    duPc.forEach(function (venue) {
+      if (!venue || !venue.uuid || typeof venue.modifie_le !== 'string') return;
+      var locale = ici[venue.uuid];
+      if (!battue(locale, venue)) return;
+      changees.push(Object.assign({}, locale, venue, { transmis_le: venue.modifie_le }));
+    });
+    corbeille.forEach(function (jetee) {
+      var locale = jetee && ici[jetee.uuid];
+      if (!locale || jetee.modifie_le < locale.modifie_le) return;
+      if (locale.etat === 'corbeille' && locale.modifie_le === jetee.modifie_le && !aEnvoyer(locale)) return;
+      changees.push(Object.assign({}, locale, {
+        etat: 'corbeille', modifie_le: jetee.modifie_le, transmis_le: jetee.modifie_le,
+      }));
+    });
+    return changees;
+  }
+
+  // Parmi les notes d'ici, celles que le PC va remplacer sans jamais avoir reçu leur texte : il
+  // faut le lui envoyer d'abord, c'est lui qui garde les versions perdues.
+  function perduesSansEnvoi(locales, changees) {
+    var suites = {};
+    changees.forEach(function (n) { suites[n.uuid] = n; });
+    return locales.filter(function (n) {
+      return suites[n.uuid] && aEnvoyer(n) && !noteVide(n.texte) && suites[n.uuid].texte !== n.texte;
+    });
+  }
+
+  function memeNote(a, b) {
+    return ['texte', 'etat', 'genre', 'cible', 'cible_nom', 'epinglee'].every(function (c) {
+      return a[c] === b[c];
+    });
+  }
+
+  // Les épinglées, puis les dernières modifiées.
+  function trierNotes(notes) {
+    function rang(n) { return (n.modifie_le || '') + '|' + (n.cree_le || ''); }
+    return notes.slice().sort(function (a, b) {
+      if (!!a.epinglee !== !!b.epinglee) return a.epinglee ? -1 : 1;
+      return rang(a) < rang(b) ? 1 : rang(a) > rang(b) ? -1 : 0;
+    });
+  }
+
+  // Tous les mots cherchés, dans n'importe quel ordre, projet compris. `filtre` : `null` tous
+  // les projets, 'sans' les notes sans projet, sinon la clé d'un projet.
+  function repartirNotes(notes, filtre, recherche) {
+    var mots = replierTexte(recherche).split(/\s+/).filter(Boolean);
+    var vues = { active: [], archivee: [] };
+    notes.forEach(function (n) {
+      if (!vues[n.etat]) return;
+      if (filtre !== null && (filtre === 'sans' ? !!n.cible : n.cible !== filtre)) return;
+      var contenu = mots.length ? replierTexte(texteNuRiche(n.texte) + ' ' + (n.cible_nom || '')) : '';
+      if (mots.every(function (mot) { return contenu.indexOf(mot) !== -1; })) vues[n.etat].push(n);
+    });
+    return vues;
+  }
+
+  // Ce que montre une carte : la première ligne, puis les suivantes.
+  function apercuCarte(texte) {
+    var lignes = lignesParlantes(texte);
+    return { titre: lignes[0] || '', suite: lignes.slice(1, 9).join('\n') };
+  }
+
+  // Une note libre en titre et description, pour la fiche d'un ticket ou d'une idée. Même règle
+  // que sur le PC (`vueNotes.ts`) : la première ligne, puis le reste avec sa mise en forme. Une
+  // première ligne interminable est coupée au mot, et la description garde alors tout le texte.
+  function decouperNote(texte) {
+    var lignes = String(texte || '').replace(/\r\n?/g, '\n').split('\n');
+    var premiere = lignes.findIndex(function (l) { return !noteVide(l); });
+    if (premiere === -1) return { titre: '', description: '' };
+    var titre = texteNuRiche(lignes[premiere]).replace(/^\s*[•◦▪]\s*/, '').trim();
+    if (titre.length > 120) {
+      var coupe = titre.slice(0, 80).replace(/[\uD800-\uDBFF]$/, '');
+      var espace = coupe.lastIndexOf(' ');
+      return {
+        titre: (espace > 40 ? coupe.slice(0, espace) : coupe) + '…',
+        description: String(texte).trim(),
+      };
+    }
+    return {
+      titre: titre,
+      description: lignes.slice(premiere + 1).join('\n').replace(/^\n+/, '').replace(/\s+$/, ''),
+    };
+  }
+
+  // Ce que la reconnaissance vocale a compris jusqu'ici. ⚠️ Chrome sur Android rend des
+  // résultats qui se RÉPÈTENT (« bonjour », puis « bonjour à tous ») : celui qui prolonge le
+  // précédent le remplace, sinon chaque phrase s'écrirait deux ou trois fois.
+  function texteDicte(resultats) {
+    var dits = [];
+    function prolonge(dit, avant) {
+      return dit.toLowerCase().indexOf(avant.toLowerCase()) === 0;
+    }
+    for (var i = 0; i < resultats.length; i++) {
+      var dit = String(resultats[i][0].transcript || '').trim();
+      if (dit === '') continue;
+      if (dits.length > 1 && prolonge(dit, dits.join(' '))) dits = [dit];
+      else if (dits.length > 0 && prolonge(dit, dits[dits.length - 1])) dits[dits.length - 1] = dit;
+      else dits.push(dit);
+    }
+    return dits.join(' ');
+  }
+
+  // Le texte dicté s'ajoute à la fin de la note.
+  function ajouterDicte(texte, dit) {
+    var debut = String(texte || '').replace(/\s+$/, '');
+    if (dit === '') return texte;
+    var phrase = /(^|[.!?…\n])$/.test(debut) ? dit.charAt(0).toUpperCase() + dit.slice(1) : dit;
+    return debut === '' ? phrase : debut + ' ' + phrase;
   }
 
   // ---- La liaison avec le PC (23-12-2026) ----
@@ -450,21 +616,6 @@
         // « • » seul, « ◦ » seul… : une puce sans texte ne dit rien.
         return GLYPHES_RICHES.indexOf(l) === -1;
       });
-  }
-
-  // La première ligne sert de titre d'affichage dans les listes (D4). Le séparateur n'est
-  // jamais un titre.
-  function titreNote(texte) {
-    var lignes = lignesParlantes(texte);
-    if (!lignes.length) return '(note vide)';
-    var l = lignes[0];
-    return l.length > 70 ? l.slice(0, 70) + '…' : l;
-  }
-
-  // Ce qui suit le titre, resserré, pour la carte de la file.
-  function apercuNote(texte) {
-    var suite = lignesParlantes(texte).slice(1).join(' · ');
-    return suite.length > 90 ? suite.slice(0, 90) + '…' : suite;
   }
 
   function estSeparateur(ligne) {
@@ -1416,6 +1567,17 @@
     lotJson: lotJson,
     parseReferentiel: parseReferentiel,
     noteTypee: noteTypee,
+    heureApres: heureApres,
+    aEnvoyer: aEnvoyer,
+    mettreNoteANiveau: mettreNoteANiveau,
+    fusionnerNotes: fusionnerNotes,
+    perduesSansEnvoi: perduesSansEnvoi,
+    trierNotes: trierNotes,
+    repartirNotes: repartirNotes,
+    apercuCarte: apercuCarte,
+    decouperNote: decouperNote,
+    texteDicte: texteDicte,
+    ajouterDicte: ajouterDicte,
     ficheVierge: ficheVierge,
     heureValide: heureValide,
     heureNormalisee: heureNormalisee,
@@ -1428,8 +1590,6 @@
     texteDe: texteDe,
     colonnesCiblables: colonnesCiblables,
     categoriesDe: categoriesDe,
-    titreNote: titreNote,
-    apercuNote: apercuNote,
     estSeparateur: estSeparateur,
     noteVide: noteVide,
     lignesParlantes: lignesParlantes,

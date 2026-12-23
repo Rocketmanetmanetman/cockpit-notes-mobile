@@ -124,16 +124,16 @@
 
       test('buildLot ne recopie QUE les champs du contrat', function () {
         var lot = Core.buildLot(
-          [{ uuid: 'u1', texte: 'a', date: '2026-07-28', cible: 'proj:3', cible_nom: 'Musique', cree_le: '2026-07-28 09:30:12', seq: 42, envoyee: false }],
+          [{ uuid: 'u1', texte: 'a', date: '2026-07-28', cible: 'proj:3', cible_nom: 'Musique', cree_le: '2026-07-28 09:30:12', seq: 42, transmis_le: 'x' }],
           'lot-uuid',
           '2026-07-28 10:00:00'
         );
         egal(lot.format, 'cockpit-notes-lot');
-        egal(lot.version, 1);
+        egal(lot.version, 3);
         egal(lot.lot, 'lot-uuid');
         egal(lot.genere_le, '2026-07-28 10:00:00');
-        egal(Object.keys(lot.notes[0]).sort(), ['cible', 'cible_nom', 'cree_le', 'date', 'texte', 'uuid']);
-        vrai(lot.notes[0].seq === undefined, 'le compteur de tri ne fuite jamais dans le lot');
+        egal(Object.keys(lot.notes[0]).sort(), ['charge', 'cible', 'cible_nom', 'cree_le', 'date', 'epinglee',
+          'etat', 'genre', 'modifie_le', 'texte', 'uuid']);
       });
 
       test('buildLot normalise une orpheline en cible nulle', function () {
@@ -224,24 +224,10 @@
 
       // ---- Le corps d'une note ----
 
-      test('la première ligne sert de titre', function () {
-        egal(Core.titreNote('Idée de refrain\nsuite'), 'Idée de refrain');
-        egal(Core.titreNote('\n\n  Après des blancs  '), 'Après des blancs');
-        egal(Core.titreNote(''), '(note vide)');
-      });
-
-      test('le séparateur n\'est jamais un titre', function () {
-        egal(Core.titreNote(Core.SEPARATEUR + '\nvrai titre'), 'vrai titre');
-      });
-
-      test('un titre très long est tronqué à l\'affichage', function () {
-        var titre = Core.titreNote(new Array(200).join('a'));
-        vrai(titre.length <= 71, titre.length + ' caractères');
-      });
-
-      test('l\'aperçu montre la suite, sans le titre ni les traits', function () {
-        egal(Core.apercuNote('titre\n' + Core.SEPARATEUR + '\nsuite\nfin'), 'suite · fin');
-        egal(Core.apercuNote('titre seul'), '');
+      test('une carte montre la première ligne, puis la suite, sans les traits', function () {
+        egal(Core.apercuCarte('Idée de refrain\nsuite'), { titre: 'Idée de refrain', suite: 'suite' });
+        egal(Core.apercuCarte('\n\n  Après des blancs  '), { titre: 'Après des blancs', suite: '' });
+        egal(Core.apercuCarte(Core.SEPARATEUR + '\nvrai titre\n' + Core.SEPARATEUR + '\na\nb'), { titre: 'vrai titre', suite: 'a\nb' });
       });
 
       test('une note vide est reconnue, séparateurs seuls compris', function () {
@@ -259,30 +245,146 @@
         vrai(!Core.estSeparateur('- a -'));
       });
 
-      // ---- Notes typées (SPEC du 06-08-2026) : le lot v2 ----
+      // ---- Le lot version 3 : des notes qui se corrigent des deux côtés (23-12-2026) ----
 
-      function noteLibre(uuid) {
-        return { uuid: uuid, texte: 'libre', date: '2026-08-06', cible: null, cible_nom: '', cree_le: null };
+      var H1 = '2026-12-23T10:00:00.000Z';
+      var H2 = '2026-12-23T11:00:00.000Z';
+
+      function vivante(uuid, texte, modifie, transmis, plus) {
+        return Object.assign({
+          uuid: uuid, texte: texte, date: '2026-12-23', cible: null, cible_nom: '', genre: 'note', charge: null,
+          epinglee: false, etat: 'active', modifie_le: modifie, transmis_le: transmis === undefined ? modifie : transmis,
+        }, plus);
       }
 
-      test('un lot tout-libre reste en version 1', function () {
-        var lot = Core.buildLot([noteLibre('a'), noteLibre('b')], 'u', 'g');
-        egal(lot.version, 1);
-        vrai(!('genre' in lot.notes[0]), 'aucun champ genre sur une note libre');
+      test('le lot porte l\'heure, l\'épingle, l\'état, et la fiche d\'un ticket', function () {
+        var ticket = vivante('t', 'Mixer', H1, '', { genre: 'ticket', charge: { titre: 'Mixer', colonne_id: 4 }, epinglee: true, etat: 'corbeille' });
+        var lot = Core.buildLot([ticket, vivante('a', 'libre', '', '', { charge: { reste: 1 } })], 'u', 'g');
+        egal(lot.version, 3);
+        egal([lot.notes[0].modifie_le, lot.notes[0].epinglee, lot.notes[0].etat], [H1, true, 'corbeille']);
+        egal([lot.notes[0].genre, lot.notes[0].charge.colonne_id], ['ticket', 4]);
+        egal([lot.notes[1].genre, lot.notes[1].charge, lot.notes[1].modifie_le], ['note', null, null]);
       });
 
-      test('un lot passe en version 2 dès qu\'une note est typée, genre et charge à bord', function () {
-        var ticket = {
-          uuid: 't', texte: 'Mixer', date: '2026-08-06', cible: 'proj:1', cible_nom: 'Musique',
-          cree_le: null, genre: 'ticket', charge: { titre: 'Mixer', colonne_id: 4 },
-          seq: 12,
-        };
-        var lot = Core.buildLot([noteLibre('a'), ticket], 'u', 'g');
-        egal(lot.version, 2);
-        egal(lot.notes[1].genre, 'ticket');
-        egal(lot.notes[1].charge.colonne_id, 4);
-        vrai(!('seq' in lot.notes[1]), 'seq ne fuite jamais dans le lot');
-        vrai(!('genre' in lot.notes[0]), 'la note libre du même lot reste nue');
+      test('une correction est toujours datée après la version qu\'elle corrige', function () {
+        vrai(Core.heureApres('') <= new Date().toISOString() && Core.heureApres(H1).length === 24);
+        egal(Core.heureApres('2090-01-01T00:00:00.999Z'), '2090-01-01T00:00:01.000Z');
+      });
+
+      test('une note d\'avant : envoyée, le PC décide ; jamais envoyée, elle part datée de son écriture', function () {
+        var vieille = { uuid: 'v', texte: 'a', date: '2026-07-28', cree_le: '2026-07-28 09:30:12' };
+        var envoyee = Core.mettreNoteANiveau(vieille, true);
+        egal([envoyee.modifie_le, envoyee.transmis_le, envoyee.etat, envoyee.genre], ['', '', 'archivee', 'note']);
+        vrai(!Core.aEnvoyer(envoyee));
+        var attente = Core.mettreNoteANiveau(vieille, false);
+        egal(attente.modifie_le, new Date(2026, 6, 28, 9, 30, 12).toISOString());
+        vrai(Core.aEnvoyer(attente));
+        vrai(Core.mettreNoteANiveau({ uuid: 'x', texte: 'a' }, false).modifie_le.length === 24, 'sans heure de création');
+        vrai(Core.mettreNoteANiveau(attente, true) === attente, 'une seule fois');
+      });
+
+      test('fusion : la plus récente gagne, à égalité le PC', function () {
+        function fusion(ici, pc) {
+          var r = Core.fusionnerNotes([ici], [pc], []);
+          return r.length ? r[0].texte : null;
+        }
+        egal(fusion(vivante('a', 'ici', H1), vivante('a', 'pc', H2)), 'pc');
+        egal(fusion(vivante('a', 'ici', H2, H1), vivante('a', 'pc', H1)), null);
+        egal(fusion(vivante('a', 'ici', H1, ''), vivante('a', 'pc', H1)), 'pc');
+        egal(fusion(vivante('a', 'même', H1), vivante('a', 'même', H1)), null, 'rien à réécrire');
+        egal(fusion(vivante('a', 'ici', ''), vivante('a', 'pc', H1)), 'pc', 'note d\'avant');
+      });
+
+      test('fusion : une note reçue n\'est plus à envoyer, une inconnue entre', function () {
+        var r = Core.fusionnerNotes([vivante('a', 'ici', H1, '')], [vivante('a', 'pc', H2), vivante('b', 'neuve', H1)], []);
+        egal(r.map(function (n) { return [n.uuid, n.texte, Core.aEnvoyer(n)]; }), [['a', 'pc', false], ['b', 'neuve', false]]);
+      });
+
+      test('fusion : jetée au PC, elle garde son texte ; plus récente ici, elle reste', function () {
+        var r = Core.fusionnerNotes([vivante('a', 'ici', H1), vivante('b', 'corrigée', H2, H1)], [],
+          [{ uuid: 'a', modifie_le: H2 }, { uuid: 'b', modifie_le: H1 }, { uuid: 'inconnue', modifie_le: H2 }]);
+        egal(r.map(function (n) { return [n.uuid, n.texte, n.etat]; }), [['a', 'ici', 'corbeille']]);
+        egal(Core.fusionnerNotes(r, [], [{ uuid: 'a', modifie_le: H2 }]), [], 'déjà fait');
+      });
+
+      test('une version d\'ici que le PC remplace sans l\'avoir reçue est à lui envoyer', function () {
+        function perdues(ici, pc) {
+          return Core.perduesSansEnvoi([ici], Core.fusionnerNotes([ici], [pc], [])).length;
+        }
+        egal(perdues(vivante('a', 'ici', H1, ''), vivante('a', 'pc', H2)), 1);
+        egal(perdues(vivante('a', 'ici', H1), vivante('a', 'pc', H2)), 0, 'déjà envoyée');
+        egal(perdues(vivante('a', 'pareil', H1, ''), vivante('a', 'pareil', H2)), 0, 'même texte');
+        egal(perdues(vivante('a', 'ici', H2, ''), vivante('a', 'pc', H1)), 0, 'pas remplacée');
+      });
+
+      test('un emoji coupé en deux ne rend pas le fichier illisible au PC', function () {
+        var json = Core.lotJson(Core.buildLot([vivante('a', 'moitié \uD83D et 🎵', H1)], 'u', 'g'));
+        vrai(!/\\ud[89a-f]/i.test(json) && json.indexOf('🎵') > 0, json);
+        var titre = Core.decouperNote(new Array(80).join('a') + '🎵' + new Array(60).join('b')).titre;
+        vrai(!/[\uD800-\uDFFF]/.test(titre), titre);
+      });
+
+      test('fusion : une note absente ou mal formée ne touche à rien', function () {
+        egal(Core.fusionnerNotes([vivante('a', 'ici', H1)], [null, { uuid: 'a', texte: 'x' }, { texte: 'y' }], [null]), []);
+      });
+
+      test('parseReferentiel reconnaît notes.json', function () {
+        var r = Core.parseReferentiel(JSON.stringify({ format: 'cockpit-notes', version: 1, genere_le: 'g', notes: [{ uuid: 'a' }] }));
+        egal([r.ok, r.genre, r.notes.length, r.corbeille], [true, 'notes', 1, []]);
+        vrai(Core.parseReferentiel(JSON.stringify({ format: 'cockpit-notes', version: 2 })).versionInconnue);
+      });
+
+      test('tri : les épinglées, puis les dernières modifiées', function () {
+        var notes = [vivante('vieille', 'a', H1), vivante('récente', 'b', H2), vivante('épinglée', 'c', '', '', { epinglee: true })];
+        egal(Core.trierNotes(notes).map(function (n) { return n.uuid; }), ['épinglée', 'récente', 'vieille']);
+        egal(notes[0].uuid, 'vieille', 'la liste reçue ne bouge pas');
+      });
+
+      test('recherche : tous les mots, sans accents, projet compris ; la corbeille n\'apparaît pas', function () {
+        var notes = [
+          vivante('a', 'Être **là**', H1, H1, { cible: 'proj:1', cible_nom: 'Maison' }),
+          vivante('b', 'autre', H1, H1, { etat: 'archivee' }),
+          vivante('c', 'là aussi', H1, H1, { etat: 'corbeille' }),
+        ];
+        function vues(filtre, recherche) {
+          var r = Core.repartirNotes(notes, filtre, recherche);
+          return [r.active.length, r.archivee.length];
+        }
+        egal(vues(null, ''), [1, 1]);
+        egal(vues(null, 'LA maison'), [1, 0]);
+        egal(vues(null, 'la absent'), [0, 0]);
+        egal(vues('proj:1', ''), [1, 0]);
+        egal(vues('sans', ''), [0, 1]);
+      });
+
+      test('une note devient un titre et une description, comme sur le PC', function () {
+        egal(Core.decouperNote('\n• **Acheter**\n\nle détail\n  ◦ gras \n'), { titre: 'Acheter', description: 'le détail\n  ◦ gras' });
+        var longue = new Array(40).join('mots ') + 'fin';
+        var r = Core.decouperNote(longue);
+        vrai(r.titre.length <= 81 && r.titre.slice(-1) === '…', r.titre);
+        egal(r.description, longue, 'rien ne se perd');
+        egal(Core.decouperNote(' \n'), { titre: '', description: '' });
+      });
+
+      // ---- La dictée ----
+
+      function dits() {
+        return Array.prototype.map.call(arguments, function (d) { return [{ transcript: d }]; });
+      }
+
+      test('dictée : ce que le téléphone répète ne s\'écrit qu\'une fois', function () {
+        egal(Core.texteDicte(dits('bonjour', 'bonjour à', 'Bonjour à tous')), 'Bonjour à tous');
+        egal(Core.texteDicte(dits('un', 'un deux', ' trois', 'trois quatre')), 'un deux trois quatre');
+        egal(Core.texteDicte(dits('un', 'deux', 'un deux trois')), 'un deux trois');
+        egal(Core.texteDicte(dits('un', '')), 'un');
+        egal(Core.texteDicte([]), '');
+      });
+
+      test('dictée : le texte s\'ajoute à la fin, majuscule en début de phrase', function () {
+        egal(Core.ajouterDicte('', 'acheter du pain'), 'Acheter du pain');
+        egal(Core.ajouterDicte('Liste :  ', 'du pain'), 'Liste : du pain');
+        egal(Core.ajouterDicte('Fini.', 'et après'), 'Fini. Et après');
+        egal(Core.ajouterDicte('déjà là ', ''), 'déjà là ');
       });
 
       // ---- Notes typées : la fiche Ticket ----
@@ -611,13 +713,8 @@
 
       // ---- La note libre est riche elle aussi (15-08-2026, second temps) ----
 
-      test('titreNote et apercuNote enlèvent les marqueurs, gardent les puces', function () {
-        egal(Core.titreNote('• **gras**\n  ◦ suite'), '• gras');
-        egal(Core.apercuNote('• **gras**\n  ◦ __suite__'), '◦ suite');
-      });
-
-      test('titreNote ignore un trait en tête', function () {
-        egal(Core.titreNote(Core.SEPARATEUR + '\nvrai titre'), 'vrai titre');
+      test('une carte enlève les marqueurs, garde les puces', function () {
+        egal(Core.apercuCarte('• **gras**\n  ◦ __suite__'), { titre: '• gras', suite: '◦ suite' });
       });
 
       test('noteVide : une liste de puces toutes vides ne dit rien', function () {

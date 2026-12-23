@@ -5,11 +5,9 @@
 // après chaque rendu). Toute confirmation passe par une **modale maison**, jamais par un
 // dialogue du navigateur ; une confirmation posée par-dessus un autre calque passe devant.
 //
-// Quatre écrans : **Écrire** (note libre, ticket ou idée — SPEC notes typées §4.1), **File**
-// (envoyer, recevoir les référentiels), **Backlogs** et **Idées** (consultations en lecture
-// seule). Le bloc « Envoi vers le PC » est nettement séparé du bouton d'enregistrement : ce
-// sont deux gestes de nature opposée — l'un remplit la file, l'autre la vide — et les coller
-// a déjà coûté des erreurs de manipulation sur l'application de budget.
+// Trois onglets en bas : **Notes** (l'accueil), **Projets** (backlogs et idées, en lecture
+// seule), **Courses**. Par-dessus : une note ouverte, l'état des échanges, la liaison. Une note
+// n'a pas de bouton « Enregistrer » ; seule la fiche d'un ticket ou d'une idée en a un.
 (function (global) {
   'use strict';
 
@@ -17,18 +15,35 @@
   var Store = global.Store;
 
   var S = {
-    ecran: 'note',
-    // Genre de saisie (SPEC notes typées §4.1) : 'note' par défaut ; après l'enregistrement
-    // d'un ticket ou d'une idée, on REVIENT à 'note' (D5) — le projet, lui, est conservé.
+    // 'notes', 'backlogs', 'idees', 'courses' ; et par-dessus : 'note', 'echanges', 'liaison'.
+    ecran: 'notes',
+    // Le dernier des deux écrans de l'onglet Projets, et l'écran sous « Échanges ».
+    vueProjets: 'backlogs',
+    dessous: 'notes',
+    notes: [],
+    recherche: '',
+    // `null` tous les projets, 'sans' les notes sans projet, sinon la clé d'un projet.
+    filtre: null,
+    voirArchives: false,
+    defilementNotes: 0,
+    // ---- La note ouverte ----
+    // Son identifiant : une page blanche a déjà le sien, elle n'entre au stockage qu'écrite.
+    edition: null,
+    // Ce qu'aura une page blanche en naissant : date, projet, épingle.
+    naissance: null,
+    // 'note' : le texte s'enregistre tout seul. 'ticket' ou 'idee' : la fiche, qui se valide.
     genre: 'note',
-    // La fiche du formulaire Ticket/Idée (Core.ficheVierge) ; sans objet pour une note.
-    fiche: Core.ficheVierge(),
     texte: '',
+    // Le texte au stockage. Différent de `texte` : il reste à enregistrer.
+    garde: '',
+    // Ce qu'on rend à la corbeille si tout a été effacé.
+    plusLong: '',
     cible: null,
     cibleNom: '',
-    date: Core.dateISO(),
-    edition: null,
-    notes: [],
+    fiche: Core.ficheVierge(),
+    ficheDepart: '',
+    // La reconnaissance vocale en cours, ou `null`.
+    dictee: null,
     projets: [],
     projetsGenereLe: '',
     backlogs: [],
@@ -43,8 +58,7 @@
     ideeProjet: null,
     categorieOuverte: null,
     idee: null,
-    // `cible` du mini-calendrier : 'note' (date de saisie) ou 'fiche' (échéance / jour du
-    // rendez-vous du formulaire Ticket).
+    // Le mini-calendrier de la fiche d'un ticket.
     calendrier: null,
     confirmation: null,
     // Lot fabriqué d'avance, en attente du « Confirmer » (voir `preparerEnvoi`).
@@ -54,14 +68,6 @@
     depot: null,
     // Dernier lot fabriqué, conservé pour pouvoir le retélécharger sans rien renvoyer.
     dernierLot: null,
-    // « Envoyées » est repliée par défaut : la liste ne cesse de grandir (rien n'est jamais
-    // purgé) et deviendrait un mur. **Repli d'AFFICHAGE seulement** — aucune note n'est
-    // supprimée, « Tout renvoyer » continue de porter tout l'historique.
-    toutAfficherEnvoyees: false,
-    // Sélection de notes à renvoyer : `null` = mode inactif, sinon une table uuid → true.
-    // Renvoyer ne modifie RIEN (les notes sont déjà envoyées, le PC dédoublonne par UUID) :
-    // c'est une opération sans confirmation, qui ne fait que produire un fichier.
-    selection: null,
     // Version affichée, LUE du nom du cache du service worker (`cockpit-notes-vN`) : elle
     // est donc toujours exacte, sans constante à tenir à jour. Sans elle, impossible de
     // savoir depuis le téléphone si une mise à jour est bien arrivée — le service worker
@@ -72,12 +78,10 @@
     message: null,
     tonMessage: 'neutre',
     minuteurMessage: null,
-    // Bandeau de succès de l'écran Écrire (avenant A3) : après un enregistrement, le
-    // retour à une édition vierge se voit — effacé à la prochaine saisie ou tout seul.
-    succes: null,
-    minuteurSucces: null,
+    // Le geste inverse, proposé quelques secondes avec le message.
+    annuler: null,
     // Ce que l'application a constaté en posant (ou non) la notification « X à envoyer »
-    // (second avenant) : affiché dans la File, pour qu'un défaut se LISE sur le téléphone
+    // (second avenant) : affiché dans Échanges, pour qu'un défaut se LISE sur le téléphone
     // au lieu de se deviner.
     diagnosticNotif: 'pas encore tenté',
     // ---- Courses (18-08-2026), 5ᵉ onglet ----
@@ -141,9 +145,7 @@
     recu: {},
     // Fichiers à déposer (courses, renvois) : gardés ici jusqu'au « ok » du relais.
     boite: [],
-    // Notes en train de partir : ni modifiables, ni supprimables le temps de l'envoi.
-    enVol: {},
-    // Vrai une fois l'état relu et le brouillon remis : rien ne part avant.
+    // Vrai une fois l'état relu et le brouillon remis : rien ne part ni ne s'écrit avant.
     pret: false,
     // Minuteur de la recherche : la liste ne se recompose qu'à l'arrêt de la frappe.
     minuteurRecherche: null,
@@ -161,15 +163,32 @@
       .replace(/"/g, '&quot;');
   }
 
-  function signaler(texte, ton) {
+  // `annuler` : le geste inverse, offert le temps du message.
+  function signaler(texte, ton, annuler) {
+    effacerMessage();
     S.message = texte;
     S.tonMessage = ton === 'erreur' || ton === 'succes' ? ton : 'neutre';
+    S.annuler = annuler || null;
+    S.minuteurMessage = setTimeout(effacerMessage, annuler ? 8000 : S.tonMessage === 'erreur' ? 4200 : 2600);
+    // En pleine frappe, un rendu complet fermerait le clavier : le message se pose seul.
+    if (champActif()) racine().insertAdjacentHTML('beforeend', messageHtml());
+    else render();
+  }
+
+  function effacerMessage() {
     if (S.minuteurMessage) clearTimeout(S.minuteurMessage);
-    S.minuteurMessage = setTimeout(function () {
-      S.message = null;
-      render();
-    }, S.tonMessage === 'erreur' ? 4200 : 2600);
-    render();
+    S.minuteurMessage = null;
+    S.message = null;
+    S.annuler = null;
+    var pose = racine().querySelector('.message');
+    if (pose) pose.remove();
+  }
+
+  // Le curseur est-il dans un champ de l'application ?
+  function champActif() {
+    var a = document.activeElement;
+    return !!(a && racine().contains(a) &&
+      (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
   }
 
   // Les couleurs de validation classiques (avenant A4) : rouge pour ce qui a échoué,
@@ -182,25 +201,10 @@
     signaler(texte, 'succes');
   }
 
-  // Confirmation d'enregistrement, en DEUX endroits (second avenant) : le bandeau en tête
-  // de l'écran Écrire, qui dure — et le message flottant du bas, visible **où qu'on soit
-  // dans la page**, car le bandeau seul obligeait à remonter pour savoir si ça avait
-  // marché. Le bouton d'enregistrement étant désormais collé en bas, le message est là
-  // où le pouce vient de cliquer.
-  function poserSucces(texte) {
-    S.succes = texte;
-    if (S.minuteurSucces) clearTimeout(S.minuteurSucces);
-    S.minuteurSucces = setTimeout(function () {
-      S.succes = null;
-      render();
-    }, 6000);
-    signalerSucces(texte);
-  }
-
   // ---- Rendu -----------------------------------------------------------------
 
   function nbEnAttente() {
-    return S.notes.filter(function (n) { return !n.envoyee; }).length;
+    return S.notes.filter(Core.aEnvoyer).length;
   }
 
   // L'état des échanges en quelques mots, visible de partout.
@@ -215,34 +219,32 @@
     return S.boite.length > 0 ? 'Envoi en cours' : 'À jour avec le PC';
   }
 
+  var TITRES = { notes: 'Notes', backlogs: 'Projets', idees: 'Projets', courses: 'Courses' };
+
+  function classeEtat() {
+    return 'etat-echanges' + (nbEnAttente() > 0 || (S.liaison && S.echange.echec) ? ' etat-echanges-actif' : '');
+  }
+
   function entete() {
-    var attente = nbEnAttente();
     return (
       '<header class="entete">' +
-      '<h1 class="marque">Notes</h1>' +
-      '<span class="compteur' + (attente > 0 || (S.liaison && S.echange.echec) ? ' compteur-actif' : '') + '">' +
-      ech(phraseEtat(attente)) +
-      '</span>' +
+      '<h1 class="marque">' + TITRES[S.ecran] + '</h1>' +
       (S.version ? '<span class="version">' + ech(S.version) + '</span>' : '') +
+      '<button type="button" class="' + classeEtat() + '" data-action="echanges-ouvrir">' +
+      ech(phraseEtat(nbEnAttente())) + '</button>' +
       '</header>'
     );
   }
 
+  // Les onglets sont EN BAS, sous le pouce ; « + » et le micro se posent juste au-dessus.
   function onglets() {
-    var items = [
-      { cle: 'note', libelle: 'Écrire' },
-      { cle: 'file', libelle: 'File' },
-      { cle: 'backlogs', libelle: 'Backlogs' },
-      { cle: 'idees', libelle: 'Idées' },
-      { cle: 'courses', libelle: 'Courses' },
-    ];
     return (
       '<nav class="onglets">' +
-      items
+      [['notes', 'Notes'], [S.vueProjets, 'Projets'], ['courses', 'Courses']]
         .map(function (o) {
           return (
-            '<button type="button" class="onglet' + (S.ecran === o.cle ? ' onglet-actif' : '') +
-            '" data-action="onglet" data-cible="' + o.cle + '">' + o.libelle + '</button>'
+            '<button type="button" class="onglet' + (S.ecran === o[0] ? ' onglet-actif' : '') +
+            '" data-action="onglet" data-cible="' + o[0] + '">' + o[1] + '</button>'
           );
         })
         .join('') +
@@ -250,7 +252,115 @@
     );
   }
 
-  // -- Écran 1 : écrire — note libre, ticket ou idée (SPEC notes typées §4.1-§4.3) --
+  // La barre d'un écran posé par-dessus : le retour, un titre, et ce que l'écran y ajoute.
+  function barreHaut(titre, suite) {
+    return (
+      '<div class="barre-haut">' +
+      '<button type="button" class="barre-retour" data-action="retour" aria-label="Retour">←</button>' +
+      '<span class="barre-titre">' + titre + '</span>' + (suite || '') + '</div>'
+    );
+  }
+
+  // -- Écran 1 : les notes ------------------------------------------------------
+
+  function noteDe(uuid) {
+    return S.notes.filter(function (n) { return n.uuid === uuid; })[0] || null;
+  }
+
+  function couleurProjet(cle) {
+    var projet = S.projets.filter(function (p) { return p.cle === cle; })[0];
+    return (projet && projet.couleur) || '#8A8F94';
+  }
+
+  function badgeGenre(n) {
+    return n.genre === 'ticket' ? '<span class="badge-genre">Ticket</span>'
+      : n.genre === 'idee' ? '<span class="badge-genre badge-idee">Idée</span>' : '';
+  }
+
+  function carteNote(n) {
+    var apercu = Core.apercuCarte(n.texte);
+    return (
+      '<button type="button" class="carte-note" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) +
+      '" style="--teinte:' + ech(couleurProjet(n.cible)) + '">' +
+      '<span class="carte-titre">' + ech(apercu.titre) + '</span>' +
+      (apercu.suite ? '<span class="carte-suite">' + ech(apercu.suite) + '</span>' : '') +
+      '<span class="carte-bas">' +
+      (n.cible_nom ? '<span class="carte-projet">' + ech(n.cible_nom) + '</span>' : '') + badgeGenre(n) +
+      (n.epinglee ? '<span class="carte-epingle">Épinglée</span>' : '') + '</span></button>'
+    );
+  }
+
+  // Deux colonnes, remplies en alternance : l'ordre se lit de gauche à droite.
+  function grille(notes) {
+    return '<div class="grille-notes">' + [0, 1].map(function (colonne) {
+      return '<div class="colonne-notes">' + notes
+        .filter(function (n, i) { return i % 2 === colonne; }).map(carteNote).join('') + '</div>';
+    }).join('') + '</div>';
+  }
+
+  function filtresNotes() {
+    var projets = {};
+    S.notes.forEach(function (n) {
+      if (n.etat === 'active' || (n.etat === 'archivee' && S.voirArchives)) {
+        projets[n.cible || 'sans'] = n.cible ? n.cible_nom : 'Sans projet';
+      }
+    });
+    if (S.filtre !== null && !projets[S.filtre]) S.filtre = null;
+    var cles = Object.keys(projets).sort(function (a, b) {
+      return a === 'sans' ? 1 : b === 'sans' ? -1 : projets[a].localeCompare(projets[b], 'fr');
+    });
+    if (cles.length < 2) return '';
+    return '<div class="filtres">' + [null].concat(cles).map(function (cle) {
+      return (
+        '<button type="button" class="pastille' + (S.filtre === cle ? ' pastille-active' : '') +
+        '" data-action="notes-filtre" data-cle="' + ech(cle || '') + '" style="--teinte:' +
+        ech(couleurProjet(cle)) + '">' + ech(cle === null ? 'Tout' : projets[cle]) + '</button>'
+      );
+    }).join('') + '</div>';
+  }
+
+  // Tout ce qui change sous le champ de recherche : il se remplace seul, le clavier reste ouvert.
+  function listeNotes() {
+    var filtres = filtresNotes();
+    var cherche = S.recherche.trim() !== '';
+    var vues = Core.repartirNotes(Core.trierNotes(S.notes), S.filtre, S.recherche);
+    var archives = vues.archivee.length;
+    return (
+      filtres +
+      (vues.active.length > 0
+        ? grille(vues.active)
+        : '<p class="notes-vide">' + (cherche ? 'Rien trouvé dans les notes.' : 'Aucune note ici.') + '</p>') +
+      (archives > 0 && !cherche
+        ? '<button type="button" class="bouton bouton-doux" data-action="notes-archives">' +
+          (S.voirArchives ? 'Cacher les archivées' : 'Archivées · ' + archives) + '</button>'
+        : '') +
+      (archives > 0 && (cherche || S.voirArchives)
+        ? '<h2 class="titre-bloc titre-archives">Archivées</h2>' + grille(vues.archivee)
+        : '')
+    );
+  }
+
+  function ecranNotes() {
+    return (
+      '<input type="search" class="champ champ-recherche" id="notes-recherche" placeholder="Chercher dans les notes" ' +
+      'autocomplete="off" value="' + ech(S.recherche) + '">' +
+      '<div id="liste-notes">' + listeNotes() + '</div>' +
+      (S.pret
+        ? '<div class="boutons-flottants">' +
+          '<button type="button" class="flottant flottant-micro" data-action="note-dicter" aria-label="Dicter une note">' +
+          MICRO + '</button>' +
+          '<button type="button" class="flottant" data-action="note-nouvelle" aria-label="Nouvelle note">+</button>' +
+          '</div>'
+        : '')
+    );
+  }
+
+  var MICRO =
+    '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/>' +
+    '<path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
+
+  // -- Écran 2 : une note ouverte -------------------------------------------------
 
   // Le projet sélectionné, tel que l'instantané des backlogs le connaît (colonnes avec
   // leurs ids, catégories d'idées). `null` si l'instantané ne le connaît pas.
@@ -274,12 +384,12 @@
   function remedePousser() {
     return S.liaison
       ? ' Laisse le Cockpit ouvert sur le PC une minute : ça se met à jour tout seul.'
-      : ' Sur le PC : Réglages → « Pousser maintenant », puis recharge backlogs.json ici.';
+      : ' Sur le PC : Réglages → « Pousser maintenant », puis charge backlogs.json ici (Échanges).';
   }
 
-  // Pourquoi « Ticket » est grisé — `null` si possible (§4.6).
+  // Pourquoi un ticket n'a pas encore de colonne à proposer — `null` s'il en a (§4.6).
   function motifTicket() {
-    if (!S.cible) return null; // le cas « sans projet » a son message commun (D1)
+    if (!S.cible) return 'Choisis d\'abord un projet.';
     if (Core.colonnesCiblables(projetBacklog(S.cible)).length === 0) {
       return projetHorsInstantane()
         ? 'Ce projet ne figure pas encore dans ton instantané des backlogs : ses colonnes ' +
@@ -290,9 +400,9 @@
     return null;
   }
 
-  // Pourquoi « Idée » est grisée — `null` si possible (§4.6).
+  // Pourquoi une idée n'a pas encore de catégorie à proposer — `null` si elle en a (§4.6).
   function motifIdee() {
-    if (!S.cible) return null;
+    if (!S.cible) return 'Choisis d\'abord un projet.';
     var categories = Core.categoriesDe(projetBacklog(S.cible));
     if (categories === null) {
       return projetHorsInstantane()
@@ -308,66 +418,83 @@
     return null;
   }
 
-  // Un genre devenu impossible (projet changé, référentiel rechargé) retombe sur la note
-  // libre — jamais pendant une édition, qui porte déjà ses données.
-  function assainirGenre() {
-    if (S.edition !== null) return;
-    if (S.genre === 'ticket' && (!S.cible || motifTicket() !== null)) S.genre = 'note';
-    if (S.genre === 'idee' && (!S.cible || motifIdee() !== null)) S.genre = 'note';
-  }
-
-  function selecteurGenre() {
-    var enEdition = S.edition !== null;
-    var motifs = { note: null, ticket: motifTicket(), idee: motifIdee() };
-    function segment(cle, libelle) {
-      // En édition, rien n'est grisé : la note porte déjà ses données, et changer de
-      // genre reste permis tant qu'elle n'est pas envoyée (§4.4).
-      var grise = !enEdition && cle !== 'note' && (!S.cible || motifs[cle] !== null);
-      return (
-        '<button type="button" class="segment' + (S.genre === cle ? ' segment-actif' : '') +
-        '"' + (grise ? ' disabled' : '') + ' data-action="genre" data-cle="' + cle + '">' +
-        libelle + '</button>'
-      );
-    }
-    var lignes = [];
-    if (!enEdition) {
-      if (!S.cible) {
-        lignes.push('Sans projet choisi, seule la note libre part — choisis un projet ' +
-          'plus bas pour un ticket ou une idée.');
-      } else {
-        if (motifs.ticket) lignes.push(motifs.ticket);
-        if (motifs.idee && motifs.idee !== motifs.ticket) lignes.push(motifs.idee);
-      }
+  // Le projet d'une note ou d'une fiche. Un projet que le téléphone ne connaît plus reste
+  // proposé : l'ouvrir ne doit pas le lui faire perdre.
+  function choixProjet() {
+    var projets = S.projets.slice();
+    if (S.cible && !projets.some(function (p) { return p.cle === S.cible; })) {
+      projets.unshift({ cle: S.cible, nom: S.cibleNom });
     }
     return (
-      '<section class="bloc bloc-segments">' +
-      '<div class="segments">' +
-      segment('note', 'Note') + segment('ticket', 'Ticket') + segment('idee', 'Idée') +
-      '</div>' +
-      lignes
-        .map(function (l) {
-          return '<p class="explication explication-segments">' + ech(l) + '</p>';
-        })
-        .join('') +
-      '</section>'
+      '<label class="choix-projet" style="--teinte:' + ech(couleurProjet(S.cible)) + '">' +
+      '<span class="choix-projet-point" aria-hidden="true"></span>' +
+      '<select data-action="note-projet" aria-label="Projet">' +
+      [{ cle: '', nom: 'Sans projet' }].concat(projets).map(function (p) {
+        return '<option value="' + ech(p.cle) + '"' + (p.cle === (S.cible || '') ? ' selected' : '') + '>' +
+          ech(p.nom) + '</option>';
+      }).join('') +
+      '</select></label>'
     );
   }
 
-  // Le corps d'une note LIBRE — inchangé.
-  function blocSaisieNote(enEdition) {
+  function ecranNote() {
+    var n = noteDe(S.edition);
+    if (S.genre !== 'note') return ecranFiche(n);
+    var epinglee = n ? n.epinglee : S.naissance.epinglee;
+    var active = !n || n.etat === 'active';
+    var typee = Core.noteTypee(n);
     return (
-      '<section class="bloc">' +
-      '<h2 class="titre-bloc">' + (enEdition ? 'Modifier la note' : 'Nouvelle note') + '</h2>' +
-      // La saisie libre est RICHE depuis le 15-08-2026, comme les fiches (« applique-le
-      // aussi à notes »). Sept lignes de hauteur : de quoi écrire largement, tout en
-      // laissant le choix du projet (et, au premier lancement, le bouton d'import)
-      // atteignable sans faire défiler l'écran.
-      //
-      // ⚠️ La note finit dans un FICHIER TEXTE sur le disque de Julien, qu'il lit tel
-      // quel : les marqueurs de style s'y verront (`**gras**`). C'est le prix, il est
-      // connu — le trait de séparation s'y lit déjà comme une ligne de tirets.
-      champRicheHtml('texte', 'saisie', S.texte, 'Écris ta note…', 'saisie-note') +
-      '</section>'
+      barreHaut('<span id="etat-note"></span>', active && !typee
+        ? '<button type="button" class="barre-bouton" data-action="note-epingler" aria-pressed="' + !!epinglee + '">' +
+          (epinglee ? 'Épinglée' : 'Épingler') + '</button>'
+        : active ? '' : '<span class="barre-mention">Archivée</span>') +
+      '<main class="page-note">' +
+      choixProjet() + (n ? badgeGenre(n) : '') +
+      (typee
+        ? '<div class="tr-rendu note-lue">' + Core.htmlTexteRiche(S.texte) + '</div>'
+        : champRicheHtml('texte', 'saisie', S.texte, 'Écris ta note…', 'saisie-note')) +
+      '</main>' +
+      '<div class="actions-note">' +
+      (typee ? '' :
+        '<button type="button" data-action="note-dicter">Dicter</button>' +
+        '<button type="button" data-action="note-fiche" data-genre="ticket">Ticket</button>' +
+        '<button type="button" data-action="note-fiche" data-genre="idee">Idée</button>') +
+      (active
+        ? '<button type="button" data-action="note-etat" data-etat="archivee">Archiver</button>'
+        : '<button type="button" data-action="note-etat" data-etat="active">Remettre</button>') +
+      '<button type="button" class="action-danger" data-action="note-etat" data-etat="corbeille">Supprimer</button>' +
+      '</div>' +
+      temoinDictee()
+    );
+  }
+
+  function temoinDictee() {
+    return S.dictee
+      ? '<button type="button" class="temoin-dictee" data-action="note-dicter">' +
+        '<span class="temoin-point" aria-hidden="true"></span>J\'écoute… appuie pour arrêter</button>'
+      : '';
+  }
+
+  // La fiche d'un ticket ou d'une idée. Elle ne s'enregistre qu'à la demande : à moitié
+  // remplie, le PC ne saurait pas où la ranger.
+  function ecranFiche(n) {
+    var ticket = S.genre === 'ticket';
+    return (
+      barreHaut(ticket ? 'Ticket' : 'Idée') +
+      '<main class="contenu">' +
+      '<section class="bloc"><h2 class="titre-bloc">Projet</h2>' + choixProjet() + '</section>' +
+      (ticket ? formulaireTicket() : formulaireIdee()) +
+      (Core.noteTypee(n)
+        ? '<section class="bloc bloc-action">' +
+          '<button type="button" class="bouton bouton-doux" data-action="fiche-en-note">En refaire une simple note</button>' +
+          '<button type="button" class="bouton bouton-doux" data-action="note-etat" data-etat="archivee">Archiver</button>' +
+          '<button type="button" class="bouton bouton-danger" data-action="note-etat" data-etat="corbeille">Supprimer</button>' +
+          '</section>'
+        : '') +
+      '<div class="barre-action">' +
+      '<button type="button" class="bouton bouton-fort" data-action="fiche-enregistrer">Enregistrer ' +
+      (ticket ? 'le ticket' : 'l\'idée') + '</button></div>' +
+      '</main>'
     );
   }
 
@@ -418,13 +545,9 @@
   }
 
   // Titre + description, communs aux deux fiches.
-  function champsTitreDescription(quoi, enEdition) {
+  function champsTitreDescription() {
     return (
       '<section class="bloc">' +
-      '<h2 class="titre-bloc">' +
-      (enEdition ? 'Modifier ' + (quoi === 'ticket' ? 'le ticket' : "l'idée")
-        : quoi === 'ticket' ? 'Nouveau ticket' : 'Nouvelle idée') +
-      '</h2>' +
       '<input type="text" class="champ" data-champ="titre" placeholder="Titre" value="' +
       ech(S.fiche.titre) + '">' +
       champRicheHtml() +
@@ -478,7 +601,7 @@
   }
 
   // La fiche Ticket (§4.2) : miroir du formulaire du Cockpit.
-  function formulaireTicket(enEdition) {
+  function formulaireTicket() {
     var colonnes = Core.colonnesCiblables(projetBacklog(S.cible));
     var pastillesColonnes = colonnes
       .map(function (c) {
@@ -493,12 +616,9 @@
     var pastilleRdv =
       '<button type="button" class="pastille pastille-rdv' + (S.fiche.rdv ? ' pastille-active' : '') +
       '" data-action="fiche-rdv">Rendez-vous</button>';
-    // En édition sur un référentiel plus vieux que la note, les colonnes peuvent manquer :
-    // la pré-sélection de la charge reste portée telle quelle, on le dit simplement.
-    var sansColonnes = colonnes.length === 0 && !S.fiche.rdv
-      ? '<p class="explication">Les colonnes de cet instantané ne sont pas ciblables — la ' +
-        'pré-sélection enregistrée est conservée telle quelle.</p>'
-      : '';
+    // Colonnes inconnues ici : une colonne déjà choisie reste portée telle quelle.
+    var motif = motifTicket();
+    var sansColonnes = motif && !S.fiche.rdv ? '<p class="explication">' + ech(motif) + '</p>' : '';
 
     var blocDate;
     if (S.fiche.rdv) {
@@ -528,7 +648,7 @@
     }
 
     return (
-      champsTitreDescription('ticket', enEdition) +
+      champsTitreDescription() +
       '<section class="bloc">' +
       '<h2 class="titre-bloc">Colonne</h2>' +
       // Grille STRICTE à deux colonnes (avenant A6) — alignée, rectangulaire, rangée.
@@ -546,7 +666,7 @@
   }
 
   // La fiche Idée (§4.3) : miroir du formulaire du Tableau à idées.
-  function formulaireIdee(enEdition) {
+  function formulaireIdee() {
     var categories = Core.categoriesDe(projetBacklog(S.cible)) || [];
     var pastillesCategories = categories
       .map(function (c) {
@@ -558,10 +678,8 @@
         );
       })
       .join('');
-    var sansCategories = categories.length === 0
-      ? '<p class="explication">Les catégories de cet instantané ne sont pas ciblables — la ' +
-        'pré-sélection enregistrée est conservée telle quelle.</p>'
-      : '';
+    var motif = motifIdee();
+    var sansCategories = motif ? '<p class="explication">' + ech(motif) + '</p>' : '';
     var maturites = [
       { cle: 'brut', libelle: 'Brut' },
       { cle: 'creuser', libelle: 'À creuser' },
@@ -569,7 +687,7 @@
     ];
 
     return (
-      champsTitreDescription('idee', enEdition) +
+      champsTitreDescription() +
       '<section class="bloc">' +
       '<h2 class="titre-bloc">Catégorie</h2>' +
       '<div class="pastilles pastilles-rangees">' + pastillesCategories + '</div>' +
@@ -595,128 +713,21 @@
     );
   }
 
-  function ecranNote() {
-    var enEdition = S.edition !== null;
-    var pastilles = S.projets
-      .map(function (p) {
-        return (
-          '<button type="button" class="pastille' + (S.cible === p.cle ? ' pastille-active' : '') +
-          '" data-action="projet" data-cle="' + ech(p.cle) + '" data-nom="' + ech(p.nom) + '"' +
-          ' style="--teinte:' + ech(p.couleur || '#8A8F94') + '">' + ech(p.nom) + '</button>'
-        );
-      })
-      .join('');
-    var sansProjet =
-      '<button type="button" class="pastille pastille-sans' + (S.cible === null ? ' pastille-active' : '') +
-      '" data-action="projet" data-cle="" data-nom="">Sans projet</button>';
-
-    // Sans référentiel, le message explique ET propose l'import sur place (§5.2) : aller
-    // le chercher au fond d'un autre onglet ne se devine pas. Il est rendu EN TÊTE de
-    // l'écran, sans quoi il tombe sous la ligne de flottaison du téléphone au moment
-    // précis où il est utile — au tout premier lancement. Il disparaît dès qu'un
-    // référentiel est chargé, et l'écran reprend alors son ordre normal.
-    // Écrire reste possible sans projet : on ne bloque jamais la prise de note.
-    var avertissement = S.projets.length === 0
-      ? '<div class="avertissement">' +
-        '<p class="avertissement-texte">Aucun projet chargé : les notes partiront ' +
-        '<strong>sans projet</strong>. Charge <code>projets.json</code> pour pouvoir les rattacher — ' +
-        'écrire reste possible sans lui.</p>' +
-        '<button type="button" class="bouton bouton-fort" data-action="importer-ref">' +
-        'Charger projets.json</button>' +
-        '</div>'
-      : '';
-
-    var corps =
-      S.genre === 'ticket' ? formulaireTicket(enEdition)
-        : S.genre === 'idee' ? formulaireIdee(enEdition)
-          : blocSaisieNote(enEdition);
-    var libelleEnregistrer = enEdition
-      ? 'Enregistrer les modifications'
-      : S.genre === 'ticket' ? 'Enregistrer le ticket'
-        : S.genre === 'idee' ? 'Enregistrer l\'idée'
-          : 'Enregistrer la note';
-
+  // -- Écran « Échanges » : la liaison, et tout ce qui sert quand elle tombe ----
+  function ecranEchanges() {
+    var attente = nbEnAttente();
     return (
-      (S.succes ? '<div class="bandeau-succes" role="status">✓ ' + ech(S.succes) + '</div>' : '') +
-      (avertissement === '' ? '' : '<section class="bloc">' + avertissement + '</section>') +
-      selecteurGenre() +
-      corps +
-
-      '<section class="bloc" id="bloc-projet">' +
-      '<h2 class="titre-bloc">Projet</h2>' +
-      '<div class="pastilles">' + sansProjet + pastilles + '</div>' +
-      '</section>' +
-
-      '<section class="bloc">' +
-      '<h2 class="titre-bloc">Date</h2>' +
-      '<button type="button" class="bouton bouton-doux bouton-date" data-action="ouvrir-calendrier">' +
-      Core.dateFr(S.date) + '</button>' +
-      '</section>' +
-
-      // BARRE D'ACTION COLLANTE (second avenant). Elle règle le « il faut appuyer deux
-      // fois » : le premier appui fermait le clavier virtuel, la page se réagençait sous
-      // le doigt, et le clic tombait à côté d'un bouton qui venait de bouger. Collée en
-      // bas de l'écran, la cible ne se dérobe plus — et elle est atteignable sans faire
-      // défiler, où qu'on soit dans un formulaire long.
-      '<div class="barre-action">' +
-      (enEdition
-        ? '<button type="button" class="bouton bouton-doux" data-action="annuler-edition">Annuler</button>'
-        : '') +
-      '<button type="button" class="bouton bouton-fort" data-action="enregistrer">' +
-      libelleEnregistrer + '</button>' +
-      '</div>'
-    );
-  }
-
-  // -- Écran 2 : la file, l'envoi, les référentiels --
-  function ecranFile() {
-    var attente = S.notes.filter(function (n) { return !n.envoyee; });
-    var envoyees = S.notes.filter(function (n) { return n.envoyee; });
-
-    // `avecCase` : en mode sélection, la carte porte une case « Renvoyer celle-ci ».
-    function carte(n, avecCase) {
-      var cochee = S.selection && S.selection[n.uuid];
-      return (
-        '<article class="note' + (n.envoyee ? ' note-figee' : '') + (cochee ? ' note-choisie' : '') + '">' +
-        '<div class="note-haut">' +
-        '<span class="note-date">' + Core.dateFr(n.date) + '</span>' +
-        (n.genre === 'ticket' ? '<span class="badge-genre">Ticket</span>'
-          : n.genre === 'idee' ? '<span class="badge-genre badge-idee">Idée</span>' : '') +
-        '<span class="note-cible">' + ech(n.cible_nom || 'Sans projet') + '</span>' +
-        '</div>' +
-        '<p class="note-titre">' + ech(Core.titreNote(n.texte)) + '</p>' +
-        (Core.apercuNote(n.texte) ? '<p class="note-apercu">' + ech(Core.apercuNote(n.texte)) + '</p>' : '') +
-        (avecCase
-          ? '<label class="note-choix"><input type="checkbox" data-action="choisir" data-uuid="' +
-            ech(n.uuid) + '"' + (cochee ? ' checked' : '') + '> Renvoyer celle-ci</label>'
-          : n.envoyee
-            ? '<p class="note-etat">Envoyée le ' + Core.horodatageFr(n.envoye_le) + ' — figée</p>'
-            : '<div class="note-actions">' +
-              '<button type="button" class="bouton bouton-doux" data-action="editer" data-uuid="' + ech(n.uuid) + '">Modifier</button>' +
-              '<button type="button" class="bouton bouton-danger" data-action="supprimer" data-uuid="' + ech(n.uuid) + '">Supprimer</button>' +
-              '</div>') +
-        '</article>'
-      );
-    }
-
-    return (
+      barreHaut('Échanges avec le PC') + '<main class="contenu">' +
       blocLiaison() +
-      // Bloc d'envoi, NETTEMENT séparé du bouton d'enregistrement (écran précédent). Avec la
-      // liaison, c'est le chemin de secours : il reste entier, et ne sert que si elle tombe.
       '<section class="bloc bloc-envoi">' +
       '<h2 class="titre-bloc">' + (S.liaison ? 'Secours : par fichier' : 'Envoi vers le PC') + '</h2>' +
       '<p class="explication">Le fichier se télécharge sur le téléphone : dépose-le ensuite dans le ' +
       'dossier Google Drive du Cockpit.</p>' +
       '<button type="button" class="bouton bouton-fort" data-action="envoyer"' +
-      (attente.length === 0 ? ' disabled' : '') + '>' +
-      (attente.length === 0 ? 'Rien à envoyer' : 'Envoyer ' + attente.length + (attente.length === 1 ? ' note' : ' notes') +
+      (attente === 0 ? ' disabled' : '') + '>' +
+      (attente === 0 ? 'Rien à envoyer' : 'Envoyer ' + attente + (attente === 1 ? ' note' : ' notes') +
         (S.liaison ? ' par fichier' : '')) +
       '</button>' +
-      // Les trois outils de renvoi vivent ENSEMBLE, ici : les chercher au fond d'une autre
-      // section ne se devine pas (le renvoi sélectif y était, invisible, tout en bas).
-      '<button type="button" class="bouton bouton-doux" data-action="selection-ouvrir"' +
-      (S.notes.some(function (n) { return n.envoyee; }) ? '' : ' disabled') +
-      '>Choisir des notes à renvoyer</button>' +
       '<button type="button" class="bouton bouton-doux" data-action="tout-renvoyer"' +
       (S.notes.length === 0 ? ' disabled' : '') + '>Tout renvoyer (réparation)</button>' +
       (S.dernierLot
@@ -726,15 +737,6 @@
           'Retélécharger ce fichier</button>'
         : '') +
       '</section>' +
-
-      // État RÉEL des notifications (second avenant) : trois états possibles, un bouton
-      // qui agit, et la dernière tentative en clair — de quoi diagnostiquer depuis le
-      // téléphone, sans câble ni console.
-      blocNotifications(attente.length) +
-
-      // Les deux sens du transport se suivent : ce qui part, puis ce qui arrive. La file
-      // (historique) vient APRÈS — sans quoi, à la première utilisation, l'import se
-      // retrouve enterré sous deux listes vides, hors de l'écran.
       '<section class="bloc">' +
       '<h2 class="titre-bloc">Fichiers reçus du PC</h2>' +
       '<p class="indicateur">Projets : ' +
@@ -744,30 +746,15 @@
       '<button type="button" class="bouton ' +
       (S.projets.length === 0 ? 'bouton-fort' : 'bouton-doux') +
       '" data-action="importer-ref">Charger un fichier du PC</button>' +
-      '<p class="explication">Le fichier est reconnu tout seul : <code>projets.json</code> ou ' +
-      '<code>backlogs.json</code>.</p>' +
+      '<p class="explication">Le fichier est reconnu tout seul : <code>projets.json</code>, ' +
+      '<code>backlogs.json</code> ou <code>notes.json</code>.</p>' +
       '</section>' +
-
-      '<section class="bloc">' +
-      '<h2 class="titre-bloc">À envoyer' + (attente.length ? ' · ' + attente.length : '') + '</h2>' +
-      (attente.length === 0
-        ? '<p class="explication">Rien en attente.</p>'
-        // `carte(n, false)` EXPLICITE (avenant A7) : `map(carte)` passait l'index du
-        // tableau comme drapeau, et la case « Renvoyer celle-ci » poussait sur des notes
-        // jamais envoyées à partir de la deuxième.
-        : attente.map(function (n) { return carte(n, false); }).join('')) +
-      '</section>' +
-
-      '<section class="bloc">' +
-      '<h2 class="titre-bloc">Envoyées' + (envoyees.length ? ' · ' + envoyees.length : '') + '</h2>' +
-      (envoyees.length === 0
-        ? '<p class="explication">Aucune note envoyée pour l\'instant.</p>'
-        : blocEnvoyees(envoyees, carte)) +
-      '</section>'
+      blocNotifications(attente) +
+      '</main>'
     );
   }
 
-  // L'état de la liaison, en tête de la File. Sans liaison : la proposition de la faire.
+  // L'état de la liaison. Sans liaison : la proposition de la faire.
   function blocLiaison() {
     if (!S.liaison) {
       return (
@@ -799,29 +786,27 @@
   // Un seul champ, collé UNE fois. Le code n'est gardé qu'après un essai réussi, et n'est
   // plus jamais réaffiché : il ouvre tout le backlog.
   function ecranLiaison() {
-    var retour = '<button type="button" class="bouton bouton-doux" data-action="onglet" data-cible="file">← Retour</button>';
+    var haut = barreHaut('Liaison avec le PC') + '<main class="contenu"><section class="bloc">';
     if (S.liaison) {
       return (
-        '<section class="bloc">' + retour +
-        '<h2 class="titre-bloc">Liaison avec le PC</h2>' +
+        haut +
         '<p class="explication">Ce téléphone est relié. Le code n\'est plus jamais affiché.</p>' +
         '<button type="button" class="bouton bouton-danger" data-action="liaison-oublier">Oublier la liaison</button>' +
-        '</section>'
+        '</section></main>'
       );
     }
     return (
-      '<section class="bloc">' + retour +
-      '<h2 class="titre-bloc">Liaison avec le PC</h2>' +
+      haut +
       '<p class="explication">Colle ici le code de liaison, en entier.</p>' +
       '<input class="champ" type="text" id="liaison-code" autocomplete="off" autocapitalize="off" ' +
       'spellcheck="false" placeholder="' + Core.PREFIXE_LIAISON + '…" value="' + ech(S.codeSaisi) + '">' +
       '<button type="button" class="bouton bouton-fort" data-action="liaison-relier"' +
       (S.echangeManuel ? ' disabled' : '') + '>' + (S.echangeManuel ? 'Essai en cours…' : 'Relier') + '</button>' +
-      '</section>'
+      '</section></main>'
     );
   }
 
-  // Le bloc « Notifications » de la File (second avenant). Il ne se contente pas de
+  // Le bloc « Notifications » (second avenant). Il ne se contente pas de
   // proposer : il DIT ce qui s'est passé à la dernière tentative, parce qu'une
   // notification qui n'apparaît pas n'a autrement aucune trace visible.
   function blocNotifications(nbAttente) {
@@ -855,63 +840,15 @@
     );
   }
 
-  // Combien de notes envoyées sont montrées avant repli. Les autres sont TOUJOURS là —
-  // seulement masquées : elles restent dans la base locale et dans « Tout renvoyer ».
-  var ENVOYEES_VISIBLES = 20;
-
-  // `carte` est passée en argument : elle est déclarée DANS `ecranFile`, donc invisible ici.
-  function blocEnvoyees(envoyees, carte) {
-    var enSelection = S.selection !== null;
-    // En mode sélection, la liste est DÉPLIÉE : on ne coche bien que ce qu'on voit.
-    var replie = !S.toutAfficherEnvoyees && !enSelection && envoyees.length > ENVOYEES_VISIBLES;
-    // `listerNotes` trie du plus récent au plus ancien : la tranche montre bien les dernières.
-    var montrees = replie ? envoyees.slice(0, ENVOYEES_VISIBLES) : envoyees;
-    var nbChoisies = enSelection
-      ? envoyees.filter(function (n) { return S.selection[n.uuid]; }).length
-      : 0;
-
-    var pied;
-    if (enSelection) {
-      pied =
-        '<div class="barre-selection">' +
-        '<button type="button" class="bouton bouton-fort" data-action="renvoyer-selection"' +
-        (nbChoisies === 0 ? ' disabled' : '') + '>' +
-        (nbChoisies === 0 ? 'Coche des notes' : 'Renvoyer ' + nbChoisies + (nbChoisies === 1 ? ' note' : ' notes')) +
-        '</button>' +
-        '<button type="button" class="bouton bouton-doux" data-action="selection-tout">' +
-        (nbChoisies === envoyees.length ? 'Tout décocher' : 'Tout cocher (' + envoyees.length + ')') +
-        '</button>' +
-        '<button type="button" class="bouton bouton-doux" data-action="selection-fermer">Annuler</button>' +
-        '</div>';
-    } else if (envoyees.length > ENVOYEES_VISIBLES) {
-      pied =
-        '<button type="button" class="bouton bouton-doux" data-action="bascule-envoyees">' +
-        (replie
-          ? 'Tout afficher (' + envoyees.length + ')'
-          : 'Ne montrer que les ' + ENVOYEES_VISIBLES + ' dernières') +
-        '</button>';
-    } else {
-      pied = '';
-    }
-
+  // L'onglet Projets a deux écrans, inchangés : le choix se fait en haut.
+  function choixProjets() {
     return (
-      (enSelection
-        ? '<p class="explication">Coche les notes à renvoyer au PC. Elles ne seront ni modifiées ' +
-          'ni dupliquées : le PC reconnaît celles qu\'il a déjà.</p>'
-        : '') +
-      (replie
-        ? '<p class="explication">Les ' + ENVOYEES_VISIBLES + ' plus récentes. Les ' +
-          (envoyees.length - ENVOYEES_VISIBLES) + ' autres sont conservées — rien n\'est jamais ' +
-          'supprimé du téléphone.</p>'
-        : '') +
-      (!enSelection && envoyees.length > 0
-        ? '<button type="button" class="bouton bouton-doux" data-action="selection-ouvrir">' +
-          'Choisir des notes à renvoyer</button>'
-        : '') +
-      montrees
-        .map(function (n) { return carte(n, enSelection); })
-        .join('') +
-      pied
+      '<div class="segments segments-projets">' +
+      [['backlogs', 'Backlogs'], ['idees', 'Idées']].map(function (o) {
+        return '<button type="button" class="segment' + (S.ecran === o[0] ? ' segment-actif' : '') +
+          '" data-action="onglet" data-cible="' + o[0] + '">' + o[1] + '</button>';
+      }).join('') +
+      '</div>'
     );
   }
 
@@ -1169,9 +1106,7 @@
 
     if (S.calendrier) {
       var cases = Core.grilleMois(S.calendrier.annee, S.calendrier.mois);
-      // Le calendrier sert deux champs : la date de saisie de la note, ou l'échéance /
-      // le jour du rendez-vous de la fiche Ticket (SPEC notes typées §4.2).
-      var choisie = S.calendrier.cible === 'fiche' ? S.fiche.date_valeur : S.date;
+      var choisie = S.fiche.date_valeur;
       sortie +=
         '<div class="calque" data-action="cal-fermer">' +
         '<div class="feuille" data-stop="1">' +
@@ -1264,8 +1199,7 @@
         (courses
           ? '<li>Sur le PC, onglet <strong>Courses</strong> : <strong>Synchroniser</strong>. ' +
             'Le PC fait la liste éphémère tout seul.</li>'
-          : '<li>Sur le PC, en bas de l\'Accueil : <strong>Synchroniser</strong>, puis ' +
-            '<strong>Tout importer</strong>.</li>') +
+          : '<li>C\'est tout : le Cockpit ouvert sur le PC le lit tout seul.</li>') +
         '</ol>' +
         (courses
           ? '<p class="explication">Ta liste à faire est déjà là, dans <strong>Liste à faire</strong>.</p>'
@@ -1289,54 +1223,51 @@
         '</div></div>';
     }
 
-    if (S.message) {
-      // Sur l'écran Écrire, le message se pose AU-DESSUS de la barre d'action collante :
-      // sans quoi il la recouvrirait, juste sous le doigt.
-      sortie +=
-        '<div class="message message-' + S.tonMessage +
-        (S.ecran === 'note' ? ' message-au-dessus' : '') + '">' + ech(S.message) + '</div>';
-    }
-    return sortie;
+    return sortie + messageHtml();
   }
 
-  // Bandeau du projet courant (avenant A1) : collé sous les onglets, sur TOUS les écrans —
-  // on sait toujours pour qui on écrit. Un appui ramène au choix du projet.
-  function bandeauProjet() {
-    var teinte = null;
-    if (S.cible) {
-      var projet = S.projets.filter(function (p) { return p.cle === S.cible; })[0];
-      teinte = (projet && projet.couleur) || '#8A8F94';
-    }
+  function messageHtml() {
+    if (!S.message) return '';
     return (
-      '<button type="button" class="bandeau-projet' + (S.cible ? '' : ' bandeau-projet-sans') +
-      '" data-action="aller-projet"' +
-      (teinte ? ' style="--teinte:' + ech(teinte) + '"' : '') + '>' +
-      '<span class="bandeau-projet-libelle">Projet</span>' +
-      (S.cible
-        ? '<span class="bandeau-projet-point" aria-hidden="true"></span><span class="bandeau-projet-nom">' + ech(S.cibleNom) + '</span>'
-        : '<span class="bandeau-projet-nom">Sans projet</span>') +
-      '</button>'
+      '<div class="message message-' + S.tonMessage + '" role="status">' + ech(S.message) +
+      (S.annuler ? '<button type="button" class="message-annuler" data-action="annuler">Annuler</button>' : '') +
+      '</div>'
     );
   }
 
   function render() {
-    var corps =
-      S.ecran === 'note' ? ecranNote()
-        : S.ecran === 'file' ? ecranFile()
-        : S.ecran === 'liaison' ? ecranLiaison()
-          : S.ecran === 'idees' ? ecranIdees()
-            : S.ecran === 'courses' ? ecranCourses()
-              : ecranBacklogs();
     // La position de défilement survit au re-rendu (avenant A2) : sans cela, la fermeture
     // du clavier ou un contenu un instant plus court faisait remonter la page au premier
-    // appui sur « Enregistrer » ou « + Ajouter un lien ». Les remontées volontaires
-    // (changement d'onglet) appellent scrollTo APRÈS render, elles gardent le dernier mot.
+    // appui. Les remontées volontaires appellent scrollTo APRÈS render.
     var defilement = window.scrollY;
-    racine().innerHTML =
-      entete() +
-      '<div class="colle">' + onglets() + bandeauProjet() + '</div>' +
-      '<main class="contenu">' + corps + '</main>' + calques();
+    var filtres = defilementFiltres();
+    var dessus = S.ecran === 'note' ? ecranNote()
+      : S.ecran === 'echanges' ? ecranEchanges()
+        : S.ecran === 'liaison' ? ecranLiaison() : null;
+    racine().innerHTML = (dessus !== null
+      ? dessus
+      : entete() + '<main class="contenu contenu-onglet">' +
+        (S.ecran === 'notes' ? ecranNotes()
+          : S.ecran === 'courses' ? ecranCourses()
+            : choixProjets() + (S.ecran === 'idees' ? ecranIdees() : ecranBacklogs())) +
+        '</main>' + onglets()) + calques();
+    defilementFiltres(filtres);
     window.scrollTo(0, defilement);
+  }
+
+  function defilementFiltres(remettre) {
+    var filtres = racine().querySelector('.filtres');
+    if (filtres && remettre) filtres.scrollLeft = remettre;
+    return filtres ? filtres.scrollLeft : 0;
+  }
+
+  // La liste seule : le champ de recherche garde son curseur et le clavier reste ouvert.
+  function repeindreListe() {
+    var liste = document.getElementById('liste-notes');
+    if (!liste) return;
+    var filtres = defilementFiltres();
+    liste.innerHTML = listeNotes();
+    defilementFiltres(filtres);
   }
 
   // ==========================================================================
@@ -2102,9 +2033,14 @@
   // Range le texte là où l'écran courant l'attend. C'est le SEUL endroit qui connaît la
   // différence entre les deux champs.
   function rangerTexteRiche(champ, texte) {
-    brouillonBientot();
-    if (champ.dataset.cible === 'texte') S.texte = texte;
-    else S.fiche.description = texte;
+    arreterDictee();
+    if (champ.dataset.cible === 'texte') {
+      S.texte = texte;
+      garderBientot();
+    } else {
+      S.fiche.description = texte;
+      brouillonBientot();
+    }
   }
 
   // Les blocs d'une ligne, dans l'ordre du texte : `htmlTexteRiche` rend une ligne par
@@ -2335,181 +2271,466 @@
   // tout re-rendu — c'est la ceinture, et elle ne coûte rien.
   function lireSaisie() {
     var riche = champRiche();
-    if (riche) rangerTexteRiche(riche, Core.ecrireModeleRiche(lireRiche(riche, null).lignes));
+    if (!riche) return;
+    var lu = Core.ecrireModeleRiche(lireRiche(riche, null).lignes);
+    // ⚠️ Comparé au même texte passé par le même champ : la relecture arrondit une espace ou une
+    // puce, et la seule ouverture d'une note l'aurait datée de maintenant, devant celle du PC.
+    var temoin = document.createElement('div');
+    temoin.innerHTML = Core.htmlTexteRiche(riche.dataset.cible === 'texte' ? S.texte : S.fiche.description);
+    if (lu !== Core.ecrireModeleRiche(lireRiche(temoin, null).lignes)) rangerTexteRiche(riche, lu);
   }
 
-  function enregistrer() {
-    lireSaisie();
-    if (S.genre === 'ticket' || S.genre === 'idee') {
-      enregistrerTypee();
-      return;
-    }
-    if (Core.noteVide(S.texte)) {
-      signalerErreur('Note vide : écris quelque chose avant d\'enregistrer.');
-      return;
-    }
-    if (!Core.dateValide(S.date)) {
-      signalerErreur('Date invalide.');
-      return;
-    }
-    Store.demanderPersistance();
-    if (S.edition) {
-      Store.modifierNote(S.edition, {
-        texte: S.texte,
-        date: S.date,
-        cible: S.cible,
-        cible_nom: S.cibleNom,
-        // Une note typée re-enregistrée en note libre le redevient VRAIMENT (§4.4).
-        genre: 'note',
-        charge: null,
-      })
-        .then(function () {
-          S.edition = null;
-          remiseAZero();
-          poserSucces('Note modifiée — ' + (S.liaison ? 'elle part vers le PC.' : 'elle est dans la File.'));
-          return charger().then(echanger);
-        })
-        .catch(function (e) { signalerErreur(String(e.message || e)); });
-      return;
-    }
-    Store.prochaineSeq()
-      .then(function (seq) {
-        return Store.ajouterNote({
-          uuid: Core.uuid(),
-          texte: S.texte,
-          date: S.date,
-          cible: S.cible,
-          cible_nom: S.cibleNom,
-          cree_le: Core.horodatage(),
-          seq: seq,
-        });
-      })
-      .then(function () {
-        remiseAZero();
-        poserSucces('Note enregistrée — ' + (S.liaison ? 'elle part vers le PC.' : 'dans la File, prête à envoyer.'));
-        demanderNotification();
-        return charger().then(echanger);
-      })
-      .catch(function (e) { signalerErreur(String(e.message || e)); });
+  // ---- Les écrans posés par-dessus, et le bouton « précédent » du téléphone ----
+  //
+  // Une note, les échanges, la liaison ajoutent UNE entrée à l'historique : le geste retour
+  // d'Android les referme au lieu de quitter l'application.
+  var retourVoulu = false;
+
+  function estDessus() {
+    return S.ecran === 'note' || S.ecran === 'echanges' || S.ecran === 'liaison';
   }
 
-  // Enregistre un ticket ou une idée (SPEC notes typées §4.2-§4.3) : validation aux
-  // invariants du Cockpit, charge conforme au contrat, texte APLATI (D13). Un ticket ou
-  // une idée exige un projet (D1) — le garde-fou est revérifié ici, pas seulement grisé.
-  function enregistrerTypee() {
-    if (!S.cible) {
-      signalerErreur('Choisis un projet : un ' + (S.genre === 'ticket' ? 'ticket' : 'idée') +
-        ' vise toujours un projet.');
-      return;
-    }
-    var erreur = S.genre === 'ticket'
-      ? Core.validerFicheTicket(S.fiche)
-      : Core.validerFicheIdee(S.fiche);
-    if (erreur) {
-      signalerErreur(erreur);
-      return;
-    }
-    if (!Core.dateValide(S.date)) {
-      signalerErreur('Date invalide.');
-      return;
-    }
-    var genre = S.genre;
-    var charge = genre === 'ticket' ? Core.chargeTicket(S.fiche) : Core.chargeIdee(S.fiche);
-    var texte = Core.texteDe(S.fiche);
-    var fait = genre === 'ticket' ? 'Ticket' : 'Idée';
-    Store.demanderPersistance();
-    if (S.edition) {
-      Store.modifierNote(S.edition, {
-        texte: texte,
-        date: S.date,
-        cible: S.cible,
-        cible_nom: S.cibleNom,
-        genre: genre,
-        charge: charge,
-      })
-        .then(function () {
-          S.edition = null;
-          remiseAZero();
-          poserSucces(fait + (genre === 'idee' ? ' modifiée' : ' modifié') + (S.liaison ? ' — en route vers le PC.' : ' — dans la File.'));
-          return charger().then(echanger);
-        })
-        .catch(function (e) { signalerErreur(String(e.message || e)); });
-      return;
-    }
-    Store.prochaineSeq()
-      .then(function (seq) {
-        return Store.ajouterNote({
-          uuid: Core.uuid(),
-          texte: texte,
-          date: S.date,
-          cible: S.cible,
-          cible_nom: S.cibleNom,
-          cree_le: Core.horodatage(),
-          seq: seq,
-          genre: genre,
-          charge: charge,
-        });
-      })
-      .then(function () {
-        remiseAZero();
-        poserSucces(
-          fait + (genre === 'idee' ? ' enregistrée' : ' enregistré') +
-          (S.liaison
-            ? ' — en route vers le PC.'
-            : ' — dans la File, prêt' + (genre === 'idee' ? 'e' : '') + ' à envoyer.'),
-        );
-        demanderNotification();
-        return charger().then(echanger);
-      })
-      .catch(function (e) { signalerErreur(String(e.message || e)); });
+  function empiler() {
+    if (!history.state || !history.state.dessus) history.pushState({ dessus: true }, '');
   }
 
-  // Y a-t-il un travail en cours qu'ouvrir une autre note détruirait ? La saisie libre,
-  // ou une fiche typée dont le titre, la description ou un lien porte quelque chose.
-  // (On ne compte pas la maturité ni la position : leurs valeurs par défaut ne sont pas
-  // du travail.) Une édition DÉJÀ ouverte ne compte pas non plus — on la remplace.
-  function saisieEnCours() {
-    lireSaisie();
-    if (S.edition !== null) return false;
-    if (S.genre === 'note') return !Core.noteVide(S.texte);
-    var f = S.fiche;
-    return (
-      String(f.titre || '').trim() !== '' ||
-      String(f.description || '').trim() !== '' ||
-      Core.liensPropres(f.liens).length > 0
-    );
-  }
-
-  // Ouvre une note de la file dans son formulaire. Extrait pour être appelable depuis la
-  // confirmation d'abandon comme directement.
-  function ouvrirEnEdition(note) {
-    S.edition = note.uuid;
-    S.texte = note.texte;
-    S.date = note.date;
-    S.cible = note.cible;
-    S.cibleNom = note.cible_nom || '';
-    // Une note typée rouvre SON formulaire, charge pré-remplie (§4.4).
-    if (note.genre === 'ticket' || note.genre === 'idee') {
-      S.genre = note.genre;
-      S.fiche = Core.ficheDepuisCharge(note.genre, note.charge);
-    } else {
-      S.genre = 'note';
-      S.fiche = Core.ficheVierge();
-    }
-    S.ecran = 'note';
+  function poserDessus(ecran) {
+    if (!estDessus()) S.dessous = S.ecran;
+    S.ecran = ecran;
+    empiler();
     render();
     window.scrollTo(0, 0);
   }
 
-  // Après un enregistrement : le texte et la fiche repartent à vide, la date à aujourd'hui,
-  // le sélecteur REVIENT à « Note » (D5) — et le PROJET est conservé (on note souvent
-  // plusieurs choses de suite sur le même sujet).
-  function remiseAZero() {
-    S.texte = '';
-    S.date = Core.dateISO();
+  function refermer() {
+    S.ecran = S.dessous;
+    render();
+    window.scrollTo(0, S.ecran === 'notes' ? S.defilementNotes : 0);
+    if (history.state && history.state.dessus) {
+      retourVoulu = true;
+      history.back();
+    }
+  }
+
+  // « ← » à l'écran et « précédent » du téléphone font la même chose.
+  function reculer() {
+    if (S.confirmation || S.calendrier || S.depot) {
+      S.confirmation = S.calendrier = S.depot = S.lotPret = null;
+      render();
+    } else if (S.ecran === 'note') {
+      if (S.genre === 'note') fermerNote();
+      else fermerFiche();
+    } else if (S.ecran === 'liaison') {
+      poserDessus('echanges');
+    } else if (S.ecran === 'echanges') {
+      refermer();
+    }
+  }
+
+  // ---- La note ouverte (23-12-2026) ----------------------------------------------
+  //
+  // Pas de bouton « Enregistrer ». À ne pas défaire :
+  //  - le texte se garde à chaque pause de frappe, à la fermeture et quand l'appli passe
+  //    derrière ; une page restée vide n'entre jamais au stockage ;
+  //  - les écritures se suivent dans l'ordre (`fileNote`) ;
+  //  - une note ne se ferme pas tant que son texte n'est pas au stockage.
+  var PAUSE = 400;
+  var CALME_ENVOI = 10000;
+  var fileNote = Promise.resolve(true);
+  var minuteurNote = null;
+  var minuteurEnvoi = null;
+  var derniereFrappe = 0;
+  // Une dictée ou une frappe sans pause se garde quand même toutes les quelques secondes.
+  var PLAFOND = 3000;
+  var attendDepuis = 0;
+  // Écritures parties et pas finies. Tant qu'il y en a une, ce qu'on vient de relire au
+  // stockage date d'avant : le montrer effacerait les derniers mots.
+  var ecritures = 0;
+
+  function ouvrirNote(note) {
+    if (S.ecran === 'notes') S.defilementNotes = window.scrollY;
+    var projet = S.projets.filter(function (p) { return p.cle === S.filtre; })[0];
+    S.edition = note ? note.uuid : Core.uuid();
+    S.texte = S.garde = S.plusLong = note ? note.texte : '';
+    // Une page blanche ouverte depuis un projet filtré naît dans ce projet.
+    S.cible = note ? note.cible || null : projet ? projet.cle : null;
+    S.cibleNom = note ? note.cible_nom || '' : projet ? projet.nom : '';
+    S.naissance = {
+      date: Core.dateISO(), cree_le: Core.horodatage(), epinglee: false, cible: S.cible, cible_nom: S.cibleNom,
+    };
+    S.genre = 'note';
+    derniereFrappe = 0;
+    // L'échec d'une note d'avant ne dit rien de celle-ci.
+    fileNote = fileNote.then(function () { return true; });
+    // Un ticket ou une idée qui attend sa place s'ouvre sur sa fiche.
+    if (Core.noteTypee(note) && note.etat === 'active') {
+      ouvrirFiche(note.genre, Core.ficheDepuisCharge(note.genre, note.charge));
+    } else {
+      poserDessus('note');
+    }
+  }
+
+  function poserEtatNote(texte) {
+    var place = document.getElementById('etat-note');
+    if (place) place.textContent = texte;
+  }
+
+  function garderBientot() {
+    derniereFrappe = Date.now();
+    if (S.texte.length > S.plusLong.length) S.plusLong = S.texte;
+    if (minuteurNote) clearTimeout(minuteurNote);
+    if (!attendDepuis) attendDepuis = derniereFrappe;
+    minuteurNote = setTimeout(garderNote, derniereFrappe - attendDepuis > PLAFOND ? 0 : PAUSE);
+    if (minuteurEnvoi) clearTimeout(minuteurEnvoi);
+    minuteurEnvoi = setTimeout(echanger, CALME_ENVOI + 100);
+  }
+
+  // Rend `true` quand tout ce qui est tapé est au stockage.
+  function garderNote() {
+    if (minuteurNote) clearTimeout(minuteurNote);
+    minuteurNote = null;
+    attendDepuis = 0;
+    if (S.ecran !== 'note' || S.genre !== 'note' || S.texte === S.garde || Core.noteVide(S.texte)) return fileNote;
+    var uuid = S.edition;
+    var texte = S.texte;
+    var naissance = S.naissance;
+    S.garde = texte;
+    Store.demanderPersistance();
+    ecritures += 1;
+    fileNote = fileNote
+      .then(function () { return Store.ecrireNote(uuid, { texte: texte }, naissance); })
+      .then(function (note) {
+        ecritures -= 1;
+        retenir(note);
+        if (S.edition === uuid && S.texte === texte) poserEtatNote('Enregistrée');
+        return true;
+      }, function (e) {
+        ecritures -= 1;
+        if (S.edition === uuid && S.garde === texte) S.garde = null;
+        poserEtatNote('Pas enregistrée');
+        signalerErreur('Pas enregistré : ' + String((e && e.message) || e));
+        return false;
+      });
+    return fileNote;
+  }
+
+  function retenir(note) {
+    S.notes = S.notes.filter(function (n) { return n.uuid !== note.uuid; }).concat(note);
+  }
+
+  function relireNotes() {
+    return Store.listerNotes().then(function (notes) { S.notes = notes; });
+  }
+
+  // Un geste sur la note : après la frappe en attente, et tout de suite au stockage.
+  function gesteNote(champs) {
+    var uuid = S.edition;
+    var naissance = S.naissance;
+    return garderNote().then(function (garde) {
+      if (!garde) throw new Error('le texte de la note n\'a pas pu l\'être non plus');
+      return Store.ecrireNote(uuid, champs, naissance);
+    }).then(retenir);
+  }
+
+  function epinglerNote() {
+    var n = noteDe(S.edition);
+    var epinglee = !(n ? n.epinglee : S.naissance.epinglee);
+    S.naissance.epinglee = epinglee;
+    var bouton = racine().querySelector('[data-action="note-epingler"]');
+    if (bouton) {
+      bouton.textContent = epinglee ? 'Épinglée' : 'Épingler';
+      bouton.setAttribute('aria-pressed', String(epinglee));
+    }
+    if (n) gesteNote({ epinglee: epinglee }).catch(signalerSouci);
+  }
+
+  function changerProjet(cle) {
+    var projet = S.projets.filter(function (p) { return p.cle === cle; })[0];
+    if (cle !== S.cible) {
+      // Colonne et catégorie appartiennent au projet : en changer les remet à choisir.
+      S.fiche.colonne_id = S.fiche.categorie_id = null;
+      S.fiche.colonne_libelle = S.fiche.categorie_libelle = '';
+    }
+    S.cible = projet ? cle : null;
+    S.cibleNom = projet ? projet.nom : '';
+    S.naissance.cible = S.cible;
+    S.naissance.cible_nom = S.cibleNom;
+    if (S.genre === 'note' && noteDe(S.edition)) {
+      gesteNote({ cible: S.cible, cible_nom: S.cibleNom }).catch(signalerSouci);
+    }
+    render();
+  }
+
+  function signalerSouci(e) {
+    signalerErreur('Pas enregistré : ' + String((e && e.message) || e));
+  }
+
+  // Une note supprimée, archivée ou ressortie se referme, avec le geste inverse à portée.
+  var DITS = { corbeille: 'Note supprimée.', archivee: 'Note archivée.', active: 'Note remise dans les notes.' };
+
+  function changerEtat(etat, dit) {
+    arreterDictee();
+    if (S.genre !== 'note' && ficheChangee()) {
+      demanderAbandon(function () {
+        S.ficheDepart = JSON.stringify(S.fiche);
+        changerEtat(etat, dit).catch(signalerSouci);
+      }, 'Ce que tu y as changé sera perdu.');
+      return Promise.resolve();
+    }
+    var uuid = S.edition;
+    var note = noteDe(uuid);
+    // Rien n'a encore été écrit : il n'y a rien à ranger.
+    if (!note && Core.noteVide(S.texte)) return Promise.resolve(quitterNote());
+    var avant = note ? note.etat : 'active';
+    var champs = { etat: etat };
+    if (Core.noteVide(S.texte)) champs.texte = S.plusLong;
+    // Un ticket ressorti des archives existe déjà dans son projet : il redevient une note.
+    if (etat === 'active' && Core.noteTypee(note)) {
+      champs.genre = 'note';
+      champs.charge = null;
+    }
+    return gesteNote(champs).then(function () {
+      quitterNote();
+      signaler(dit || DITS[etat], '', function () {
+        Store.ecrireNote(uuid, {
+          etat: avant, genre: note ? note.genre : 'note', charge: note ? note.charge : null,
+        }).then(retenir).then(function () {
+          repeindreListe();
+          rafraichirEtat();
+          echanger();
+        }).catch(signalerSouci);
+      });
+    });
+  }
+
+  function fermerNote() {
+    arreterDictee();
+    lireSaisie();
+    var fin = Core.noteVide(S.texte)
+      // Une création peut être encore en route : on l'attend pour savoir s'il y a une note.
+      ? fileNote.then(function () { return changerEtat('corbeille', 'Note vidée : supprimée.'); })
+      : garderNote().then(function (garde) {
+        if (!garde) throw new Error('ton texte est toujours là, copie-le avant de fermer.');
+        quitterNote();
+      });
+    fin.catch(function (e) {
+      empiler();
+      S.confirmation = {
+        titre: 'Pas enregistré',
+        texte: String((e && e.message) || e),
+        libelle: 'Fermer quand même',
+        action: quitterNote,
+      };
+      render();
+    });
+  }
+
+  // Referme la note ou la fiche, et l'envoie.
+  function quitterNote() {
+    if (minuteurEnvoi) clearTimeout(minuteurEnvoi);
+    S.edition = null;
     S.genre = 'note';
     S.fiche = Core.ficheVierge();
     enregistrerBrouillon();
+    refermer();
+    mettreAJourNotificationEnvoi();
+    echanger();
+  }
+
+  // ---- La fiche d'un ticket ou d'une idée ----
+
+  function ouvrirFiche(genre, fiche) {
+    S.genre = genre;
+    S.fiche = fiche;
+    S.ficheDepart = JSON.stringify(fiche);
+    poserDessus('note');
+  }
+
+  function ficheDepuisNote(genre) {
+    arreterDictee();
+    lireSaisie();
+    garderNote().then(function (garde) {
+      if (!garde) return;
+      var fiche = Core.ficheVierge();
+      var morceaux = Core.decouperNote(S.texte);
+      fiche.titre = morceaux.titre;
+      fiche.description = morceaux.description;
+      ouvrirFiche(genre, fiche);
+    });
+  }
+
+  function ficheChangee() {
+    lireSaisie();
+    return JSON.stringify(S.fiche) !== S.ficheDepart;
+  }
+
+  function demanderAbandon(action, texte) {
+    empiler();
+    S.confirmation = { titre: 'Abandonner cette fiche ?', texte: texte, libelle: 'Abandonner', action: action };
+    render();
+  }
+
+  // Quitter la fiche sans l'enregistrer : retour à la note d'où elle vient, ou à la liste.
+  function fermerFiche() {
+    var suite = function () {
+      var note = noteDe(S.edition);
+      if (Core.noteTypee(note) || (!note && Core.noteVide(S.texte))) {
+        quitterNote();
+        return;
+      }
+      S.genre = 'note';
+      S.fiche = Core.ficheVierge();
+      enregistrerBrouillon();
+      // Relue au stockage : le projet choisi dans la fiche n'est pas le sien, et le PC a pu la
+      // corriger entre-temps.
+      if (note && S.texte === S.garde) ouvrirNote(note);
+      else poserDessus('note');
+    };
+    if (ficheChangee()) demanderAbandon(suite, 'Ce que tu y as changé sera perdu. La note d\'origine reste.');
+    else suite();
+  }
+
+  // Validation aux invariants du Cockpit, charge conforme au contrat, texte APLATI (D13).
+  function enregistrerFiche() {
+    lireSaisie();
+    var ticket = S.genre === 'ticket';
+    if (!S.cible) {
+      signalerErreur('Choisis un projet : ' + (ticket ? 'un ticket' : 'une idée') + ' vise toujours un projet.');
+      return;
+    }
+    var erreur = ticket ? Core.validerFicheTicket(S.fiche) : Core.validerFicheIdee(S.fiche);
+    if (erreur) {
+      signalerErreur(erreur);
+      return;
+    }
+    Store.demanderPersistance();
+    Store.ecrireNote(S.edition, {
+      texte: Core.texteDe(S.fiche),
+      genre: S.genre,
+      charge: ticket ? Core.chargeTicket(S.fiche) : Core.chargeIdee(S.fiche),
+      cible: S.cible,
+      cible_nom: S.cibleNom,
+      etat: 'active',
+    }, S.naissance).then(function (note) {
+      retenir(note);
+      quitterNote();
+      signalerSucces((ticket ? 'Ticket enregistré' : 'Idée enregistrée') +
+        (S.liaison ? ' — en route vers le PC.' : ' — à envoyer au PC.'));
+    }).catch(signalerSouci);
+  }
+
+  // Un ticket ou une idée redevient une note libre : son texte aplati la remplit, avec ce qu'on
+  // vient de changer dans la fiche.
+  function ficheEnNote() {
+    var champs = { genre: 'note', charge: null };
+    var texte = ficheChangee() ? Core.texteDe(S.fiche) : '';
+    if (!Core.noteVide(texte)) champs.texte = texte;
+    Store.ecrireNote(S.edition, champs)
+      .then(function (note) {
+        retenir(note);
+        S.genre = 'note';
+        S.fiche = Core.ficheVierge();
+        enregistrerBrouillon();
+        ouvrirNote(note);
+      })
+      .catch(signalerSouci);
+  }
+
+  // Le PC a changé la note ouverte. Elle s'affiche, sauf si une frappe attend d'être gardée :
+  // celle-ci est plus récente, c'est elle qui gagne.
+  function suivreNoteOuverte() {
+    if (S.ecran !== 'note' || S.genre !== 'note' || S.dictee || ecritures > 0) return;
+    var note = noteDe(S.edition);
+    lireSaisie();
+    if (!note || S.texte !== S.garde) return;
+    if (note.etat === 'corbeille') {
+      quitterNote();
+      signaler('Cette note vient d\'être supprimée sur le PC.');
+      return;
+    }
+    var change = note.texte !== S.texte;
+    S.texte = S.garde = S.plusLong = note.texte;
+    S.cible = note.cible || null;
+    S.cibleNom = note.cible_nom || '';
+    if (!champActif() || Core.noteTypee(note)) {
+      render();
+    } else if (change) {
+      // Clavier ouvert : le champ se repeint seul, curseur à sa place.
+      var ou = etatRiche();
+      var lignes = Core.lireModeleRiche(note.texte);
+      peindreRiche(lignes, Core.bornerRiche(lignes, ou.debut), Core.bornerRiche(lignes, ou.fin));
+    }
+  }
+
+  // ---- La dictée (23-12-2026) ----------------------------------------------------
+  //
+  // La reconnaissance est celle du navigateur : le son part chez Google, il faut du réseau.
+  // L'application n'en reçoit que du texte. Le micro ne s'allume que sur un appui.
+
+  function dicter() {
+    if (S.dictee) {
+      S.dictee.voulu = true;
+      S.dictee.stop();
+      return;
+    }
+    if (S.ecran !== 'note') ouvrirNote(null);
+    lireSaisie();
+    var Reconnaissance = global.SpeechRecognition || global.webkitSpeechRecognition;
+    if (!Reconnaissance) {
+      dicteeRatee('');
+      return;
+    }
+    var avant = S.texte;
+    var entendu = false;
+    var souci = '';
+    var r = new Reconnaissance();
+    r.lang = 'fr-FR';
+    r.continuous = true;
+    r.interimResults = true;
+    r.onresult = function (e) {
+      if (S.dictee !== r) return;
+      entendu = true;
+      S.texte = Core.ajouterDicte(avant, Core.texteDicte(e.results));
+      garderBientot();
+      var champ = champRiche();
+      if (!champ) return;
+      champ.innerHTML = Core.htmlTexteRiche(S.texte);
+      champ.classList.toggle('saisie-riche-vide', S.texte === '');
+    };
+    r.onerror = function (e) { souci = e.error || 'inconnu'; };
+    r.onend = function () {
+      if (S.dictee !== r) return;
+      S.dictee = null;
+      render();
+      suivreNoteOuverte();
+      if (!entendu && (souci || !r.voulu)) dicteeRatee(souci);
+    };
+    S.dictee = r;
+    try {
+      r.start();
+      render();
+    } catch (e) {
+      S.dictee = null;
+      dicteeRatee('');
+    }
+  }
+
+  function dicteeRatee(souci) {
+    signalerErreur(
+      souci === 'no-speech' ? 'Je n\'ai rien entendu.'
+        : souci === 'network' ? 'Dicter demande du réseau. Sinon, prends le micro de ton clavier.'
+          : souci === 'not-allowed' ? 'Micro refusé. Autorise-le pour cette appli, ou prends celui de ton clavier.'
+            : 'La dictée ne marche pas ici. Touche la page, puis le micro de ton clavier.');
+  }
+
+  // Coupe net : ce qui arriverait encore n'écraserait que ce qui se tape maintenant.
+  function arreterDictee() {
+    var r = S.dictee;
+    if (!r) return;
+    S.dictee = null;
+    var temoin = racine().querySelector('.temoin-dictee');
+    if (temoin) temoin.remove();
+    try { r.abort(); } catch (e) { /* déjà finie */ }
   }
 
   // Notification locale « X notes à envoyer » (avenant A8). Sans serveur — doctrine : le
@@ -2563,9 +2784,8 @@
       });
   }
 
-  // La permission se demande sur un GESTE — le premier enregistrement, ou le bouton du
-  // bloc « Notifications » de la File. Refusée : plus jamais redemandée (le navigateur
-  // s'en charge), et tout le reste fonctionne sans elle.
+  // La permission se demande sur un GESTE : le bouton du bloc « Notifications ». Refusée, elle
+  // n'est plus jamais redemandée (le navigateur s'en charge), et tout le reste marche sans elle.
   function demanderNotification() {
     if (!('Notification' in window)) return;
     if (Notification.permission === 'default') {
@@ -2581,7 +2801,7 @@
   }
 
   // Ce que l'application sait VRAIMENT de l'état des notifications (second avenant) :
-  // affiché dans la File, pour qu'un défaut se lise sur le téléphone au lieu de se
+  // affiché dans Échanges, pour qu'un défaut se lise sur le téléphone au lieu de se
   // deviner. Aucun réseau, aucune donnée sortante — juste des états locaux.
   function etatNotifications() {
     if (!('Notification' in window)) return { cle: 'absent', texte: 'Ce navigateur ne sait pas afficher de notification.' };
@@ -2625,8 +2845,9 @@
   // le lot se construisait après deux lectures d'IndexedDB, et le téléchargement partait
   // trop tard pour que le navigateur l'autorise encore.
   function preparerEnvoi(portee) {
-    (portee === 'tout' ? Store.tout() : Store.enAttente())
+    Store.listerNotes()
       .then(function (notes) {
+        if (portee !== 'tout') notes = notes.filter(Core.aEnvoyer);
         if (notes.length === 0) {
           signaler('Rien à envoyer.');
           return;
@@ -2637,8 +2858,7 @@
         S.lotPret = {
           nom: Core.lotFilename(lotUuid, maintenant),
           json: Core.lotJson(lot),
-          uuid: lotUuid,
-          uuids: notes.map(function (n) { return n.uuid; }),
+          notes: notes,
           envoye_le: Core.horodatage(maintenant),
           nb: notes.length,
         };
@@ -2646,12 +2866,11 @@
           titre: portee === 'tout' ? 'Tout renvoyer ?' : 'Envoyer vers le PC ?',
           texte:
             portee === 'tout'
-              ? 'Toutes les notes, envoyées comprises (' + notes.length + '), repartiront dans un ' +
+              ? 'Toutes les notes de ce téléphone (' + notes.length + ') repartiront dans un ' +
                 "seul fichier. C'est l'outil de réparation après une restauration de sauvegarde du " +
-                'PC : le PC ne créera jamais de doublon.'
+                'PC : il garde la version la plus récente de chacune, sans jamais créer de doublon.'
               : notes.length + (notes.length === 1 ? ' note va être mise' : ' notes vont être mises') +
-                ' dans un fichier à déposer dans le dossier Google Drive. Une fois envoyées, elles ' +
-                'seront figées.',
+                ' dans un fichier à déposer dans le dossier Google Drive.',
           libelle: portee === 'tout' ? 'Tout renvoyer' : 'Envoyer',
           action: portee === 'tout' && S.liaison ? renvoyerParRelais : envoyerMaintenant,
         };
@@ -2674,7 +2893,7 @@
   }
 
   // Le geste : télécharger d'abord, marquer ensuite. **On ne marque JAMAIS une note comme
-  // envoyée si le fichier n'est pas parti** — sinon elle serait figée sans exister nulle part.
+  // envoyée si le fichier n'est pas parti** — sinon elle ne partirait plus toute seule.
   function envoyerMaintenant() {
     var pret = S.lotPret;
     S.lotPret = null;
@@ -2685,7 +2904,7 @@
     }
     S.dernierLot = { nom: pret.nom, json: pret.json, envoye_le: pret.envoye_le, nb: pret.nb };
     Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
-    Store.marquerEnvoyees(pret.uuids, pret.uuid, pret.envoye_le)
+    Store.marquerTransmises(pret.notes)
       .then(charger)
       .then(function () {
         S.depot = { nom: pret.nom, nb: pret.nb };
@@ -2701,6 +2920,20 @@
       var resultat = Core.parseReferentiel(texte);
       if (!resultat.ok) {
         signalerErreur(resultat.erreur);
+        return;
+      }
+      // Les notes n'ont pas de garde-fou d'ancienneté : chacune a son heure, et une plus
+      // ancienne n'en remplace jamais une plus récente.
+      if (resultat.genre === 'notes') {
+        // Sans liaison, rien ne porterait au PC une version d'ici que la sienne remplace.
+        if (!S.liaison && nbEnAttente() > 0) {
+          signalerErreur('Envoie d\'abord tes notes au PC, puis charge ce fichier.');
+          return;
+        }
+        oublierEmpreinte('notes');
+        poserNotes(resultat)
+          .then(function () { signalerSucces('Notes du PC reçues.'); })
+          .catch(signalerSouci);
         return;
       }
       var nom = resultat.genre === 'projets' ? 'Projets' : 'Backlogs';
@@ -2756,13 +2989,18 @@
   //  - une note n'est marquée envoyée qu'APRÈS le « ok » du relais ;
   //  - rien ne se redessine pendant une frappe, sous un calque ou sous un doigt : ce qui
   //    arrive attend dans `S.recu` (le reste de l'écran perdrait le curseur ou le clic) ;
-  //  - un échec ne montre jamais de fenêtre : il se lit dans l'en-tête et dans la File.
+  //  - une note marquée l'est avec la version ENVOYÉE : corrigée entre-temps, elle repart ;
+  //  - on envoie AVANT de recevoir : la version qui perd est déjà au PC, qui la garde. Celle qui
+  //    n'a pas pu partir est mise dans la boîte d'envoi avant d'être remplacée (`poserNotes`) ;
+  //  - un échec ne montre jamais de fenêtre : il se lit dans l'en-tête et dans Échanges.
 
   // Mesuré le 23-12-2026 : Drive met 10 à 20 s à monter un fichier du PC, un passage à vide
   // 1,5 s. Plus court ne ferait que répéter la question.
   var INTERVALLE = 15000;
   var DELAI_MAX = 45000;
-  var FICHIERS_PC = { projets: 'projets.json', backlogs: 'backlogs.json', courses: Core.NOM_FICHIER_PC };
+  var FICHIERS_PC = {
+    notes: 'notes.json', projets: 'projets.json', backlogs: 'backlogs.json', courses: Core.NOM_FICHIER_PC,
+  };
   // Refus qui ne passeront jamais, même en réessayant.
   var REFUS_DEFINITIFS = ['nom refusé', 'format refusé', 'taille refusée', 'contenu illisible'];
 
@@ -2872,32 +3110,33 @@
     return Store.ecrireMeta('boite_envoi', S.boite);
   }
 
-  // ⚠️ La note ouverte en modification ne part pas : elle partirait avec son ancien texte,
-  // puis se figerait, et la correction en cours n'aurait plus où aller.
+  // La note qu'on est en train d'écrire attend dix secondes de calme, la fermeture, ou que
+  // l'appli passe derrière : sinon chaque phrase ferait un fichier.
+  function enPleineFrappe(uuid) {
+    return uuid === S.edition && document.visibilityState === 'visible' && Date.now() - derniereFrappe < CALME_ENVOI;
+  }
+
+  function lotDe(notes) {
+    var maintenant = new Date();
+    var uuid = Core.uuid();
+    var quand = Core.horodatage(maintenant);
+    return {
+      nom: Core.lotFilename(uuid, maintenant), json: Core.lotJson(Core.buildLot(notes, uuid, quand)),
+      envoye_le: quand, nb: notes.length,
+    };
+  }
+
   function envoyerNotes() {
-    return Store.enAttente().then(function (notes) {
-      notes = notes.filter(function (n) { return n.uuid !== S.edition; });
+    return Store.listerNotes().then(function (toutes) {
+      var notes = toutes.filter(function (n) { return Core.aEnvoyer(n) && !enPleineFrappe(n.uuid); });
       if (notes.length === 0) return null;
-      var maintenant = new Date();
-      var quand = Core.horodatage(maintenant);
-      var lotUuid = Core.uuid();
-      var nom = Core.lotFilename(lotUuid, maintenant);
-      var json = Core.lotJson(Core.buildLot(notes, lotUuid, quand));
-      var uuids = notes.map(function (n) { return n.uuid; });
-      uuids.forEach(function (u) { S.enVol[u] = true; });
-      return appelRelais(S.liaison, { action: 'deposer', nom: nom, contenu: json })
-        .then(function () { return Store.marquerEnvoyees(uuids, lotUuid, quand); })
+      var lot = lotDe(notes);
+      return appelRelais(S.liaison, { action: 'deposer', nom: lot.nom, contenu: lot.json })
+        .then(function () { return Store.marquerTransmises(notes); })
         .then(function () {
-          S.dernierLot = { nom: nom, json: json, envoye_le: quand, nb: uuids.length };
+          S.dernierLot = lot;
           Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
-          return Store.listerNotes();
-        })
-        .then(function (toutes) {
-          S.notes = toutes;
-          S.enVol = {};
-        }, function (e) {
-          S.enVol = {};
-          throw e;
+          return relireNotes();
         });
     });
   }
@@ -2908,17 +3147,55 @@
       demande[FICHIERS_PC[genre]] =
         (S.recu[genre] ? S.recu[genre].empreinte : S.empreintes[genre]) || '';
     });
-    return appelRelais(S.liaison, { action: 'lire', fichiers: demande }).then(function (rep) {
-      var illisible = null;
-      Object.keys(FICHIERS_PC).forEach(function (genre) {
-        var f = (rep.fichiers || {})[FICHIERS_PC[genre]];
-        if (!f || f.etat !== 'nouveau') return;
-        var lu = genre === 'courses' ? Core.parseCourses(f.contenu) : Core.parseReferentiel(f.contenu);
-        if (!lu.ok) illisible = lu.erreur;
-        else S.recu[genre] = { texte: f.contenu, empreinte: f.empreinte };
+    return appelRelais(S.liaison, { action: 'lire', fichiers: demande })
+      .catch(function (e) {
+        if (!e.definitif) throw e;
+        // Un relais qui ne connaîtrait pas « notes.json » rend encore les autres fichiers.
+        delete demande[FICHIERS_PC.notes];
+        return appelRelais(S.liaison, { action: 'lire', fichiers: demande });
+      })
+      .then(function (rep) {
+        var illisible = null;
+        var notes = null;
+        Object.keys(FICHIERS_PC).forEach(function (genre) {
+          var f = (rep.fichiers || {})[FICHIERS_PC[genre]];
+          if (!f || f.etat !== 'nouveau') return;
+          var lu = genre === 'courses' ? Core.parseCourses(f.contenu) : Core.parseReferentiel(f.contenu);
+          if (!lu.ok) illisible = lu.erreur;
+          else if (genre === 'notes') notes = { lu: lu, empreinte: f.empreinte };
+          else S.recu[genre] = { texte: f.contenu, empreinte: f.empreinte };
+        });
+        return (notes ? poserNotes(notes.lu, notes.empreinte) : Promise.resolve()).then(function () {
+          if (illisible) throw erreurRelais(illisible);
+        });
       });
-      if (illisible) throw erreurRelais(illisible);
+  }
+
+  // Les notes du PC vont au stockage tout de suite, même en pleine frappe : la comparaison des
+  // heures suffit à protéger ce qui s'écrit. Seul l'écran attend.
+  function poserNotes(lu, empreinte) {
+    return Store.listerNotes().then(function (ici) {
+      var perdues = Core.perduesSansEnvoi(ici, Core.fusionnerNotes(ici, lu.notes, lu.corbeille));
+      if (perdues.length === 0) return null;
+      var lot = lotDe(perdues);
+      encoreUn = true;
+      return mettreDansLaBoite(lot.nom, lot.json);
+    }).then(function () {
+      return Store.adopterNotes(lu.notes, lu.corbeille);
+    }).then(relireNotes).then(function () {
+      suivreNoteOuverte();
+      listeBientot();
+      if (empreinte === undefined) return null;
+      S.empreintes.notes = empreinte;
+      return Store.ecrireMeta('empreintes', S.empreintes);
     });
+  }
+
+  // La liste se met à jour dès que le doigt est levé : une carte ne se dérobe pas sous lui.
+  function listeBientot() {
+    if (S.ecran !== 'notes') return;
+    if (Date.now() - dernierGeste < 1200) setTimeout(listeBientot, 600);
+    else repeindreListe();
   }
 
   // Un fichier choisi à la main prend la place : le relais redira le sien au prochain échange.
@@ -2931,11 +3208,9 @@
   // Est-on en train de faire quelque chose qu'un redessin casserait ?
   var dernierGeste = 0;
   function ecranOccupe() {
-    if (S.confirmation || S.depot || S.calendrier || S.ticket || S.idee || S.selection) return true;
+    if (S.confirmation || S.depot || S.calendrier || S.ticket || S.idee || S.dictee) return true;
     if (Date.now() - dernierGeste < 1200) return true;
-    var a = document.activeElement;
-    return !!(a && racine().contains(a) &&
-      (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+    return champActif();
   }
 
   // Pose ce qui est arrivé, dès que l'écran est libre.
@@ -2969,11 +3244,14 @@
       .catch(function (e) { noterEchange(e); rafraichirEtat(); });
   }
 
-  // L'en-tête se remplace seul : il ne porte ni champ ni bouton, même en pleine frappe.
+  // L'état se réécrit sur place : le remplacer ferait perdre un appui en cours.
   function rafraichirEtat() {
-    var ancien = racine().querySelector('.entete');
-    if (ancien) ancien.outerHTML = entete();
-    if (S.ecran === 'file' && !ecranOccupe()) render();
+    var etat = racine().querySelector('.etat-echanges');
+    if (etat) {
+      etat.className = classeEtat();
+      etat.textContent = phraseEtat(nbEnAttente());
+    }
+    if (S.ecran === 'echanges' && !ecranOccupe()) render();
   }
 
   // Le geste « Échanger maintenant » : le seul qui réponde par un message.
@@ -3004,7 +3282,7 @@
         S.liaison = liaison;
         S.codeSaisi = '';
         S.echange = {};
-        S.ecran = 'file';
+        S.ecran = 'echanges';
         Store.demanderPersistance();
         echangerMaintenant();
       })
@@ -3018,16 +3296,16 @@
     Store.ecrireMeta('liaison', null)
       .then(function () {
         S.liaison = null;
-        S.ecran = 'file';
+        S.ecran = 'echanges';
         signaler('Liaison oubliée : les échanges se font à nouveau par fichier.');
       })
       .catch(function (e) { signalerErreur(String(e.message || e)); });
   }
 
-  // ---- Le brouillon : rien de tapé ne se perd (23-12-2026) ---------------------
+  // ---- Le brouillon d'une fiche -------------------------------------------------
   //
-  // Ce qui est en cours d'écriture est recopié dans le stockage au fil de la frappe, et
-  // remis à l'ouverture. `null` quand il n'y a rien : c'est ce qui l'efface.
+  // Une fiche ne s'enregistre qu'à la demande : à moitié remplie, elle est recopiée ici au fil
+  // de la frappe et revient à l'ouverture. `null` quand il n'y a rien : c'est ce qui l'efface.
   var brouillonEcrit = 'null';
   var minuteurBrouillon = null;
 
@@ -3037,14 +3315,10 @@
       minuteurBrouillon = null;
     }
     if (!S.pret) return;
-    var f = S.fiche;
-    var rempli = S.edition !== null || !Core.noteVide(S.texte) ||
-      String(f.titre || '').trim() !== '' || String(f.description || '').trim() !== '' ||
-      Core.liensPropres(f.liens).length > 0;
-    var brouillon = rempli
-      ? { genre: S.genre, texte: S.texte, fiche: f, cible: S.cible, cibleNom: S.cibleNom, date: S.date, edition: S.edition }
-      : null;
-    var json = JSON.stringify(brouillon);
+    var ouverte = S.edition !== null && S.genre !== 'note' && JSON.stringify(S.fiche) !== S.ficheDepart;
+    var json = JSON.stringify(ouverte
+      ? { genre: S.genre, fiche: S.fiche, cible: S.cible, cibleNom: S.cibleNom, edition: S.edition, naissance: S.naissance }
+      : null);
     if (json === brouillonEcrit) return;
     brouillonEcrit = json;
     // Recopié par le JSON : ce qui s'écrit est l'état de cet instant, pas celui d'après.
@@ -3058,27 +3332,47 @@
 
   function remettreBrouillon() {
     return Store.lireMeta('brouillon', null).then(function (b) {
-      if (!b || saisieEnCours()) return;
-      brouillonEcrit = JSON.stringify(b);
-      S.genre = b.genre;
-      S.texte = b.texte || '';
-      var fiche = Core.ficheVierge();
-      Object.keys(b.fiche || {}).forEach(function (k) { fiche[k] = b.fiche[k]; });
-      S.fiche = fiche;
-      S.date = b.date || S.date;
-      S.cible = b.cible;
-      S.cibleNom = b.cibleNom || '';
-      // Une note partie entre-temps ne se modifie plus : son texte redevient une note neuve.
-      S.edition = S.notes.some(function (n) { return n.uuid === b.edition && !n.envoyee; }) ? b.edition : null;
-      render();
+      if (!b) return null;
+      brouillonEcrit = '';
+      return texteAncienBrouillon(b).then(function () {
+        if (b.genre !== 'ticket' && b.genre !== 'idee') return;
+        var note = noteDe(b.edition);
+        S.edition = b.edition || Core.uuid();
+        S.texte = S.garde = S.plusLong = note ? note.texte : '';
+        S.cible = b.cible;
+        S.cibleNom = b.cibleNom || '';
+        S.naissance = b.naissance || {
+          date: b.date || Core.dateISO(), cree_le: Core.horodatage(), epinglee: false, cible: S.cible, cible_nom: S.cibleNom,
+        };
+        ouvrirFiche(b.genre, Object.assign(Core.ficheVierge(), b.fiche));
+        // Elle porte déjà du travail : la quitter doit le demander.
+        S.ficheDepart = '';
+      });
     });
+  }
+
+  // Le brouillon de la version d'avant pouvait porter le texte d'une note pas encore
+  // enregistrée : il devient une note, ou la correction de celle qui était ouverte.
+  function texteAncienBrouillon(b) {
+    var typee = b.genre === 'ticket' || b.genre === 'idee';
+    var note = noteDe(b.edition);
+    // Une fiche remplie, puis repassée sur « Note » sans rien y écrire : son texte la remplace.
+    var deLaFiche = !typee && Core.noteVide(b.texte) && !!b.fiche;
+    var texte = deLaFiche ? Core.texteDe(b.fiche) : b.texte;
+    if (Core.noteVide(texte) || (typee && note && note.texte === texte)) return Promise.resolve();
+    return Store.ecrireNote((!typee && !deLaFiche && b.edition) || Core.uuid(),
+      { texte: texte, cible: b.cible || null, cible_nom: b.cibleNom || '' },
+      { date: b.date || Core.dateISO(), cree_le: Core.horodatage() })
+      .then(retenir)
+      .then(function () { return Store.ecrireMeta('brouillon', typee ? Object.assign({}, b, { texte: '' }) : null); })
+      .then(repeindreListe);
   }
 
   // ---- Chargement de l'état ---------------------------------------------------
 
   function charger() {
     return Promise.all([
-      Store.listerNotes(),
+      null,
       Store.lireReferentiel('projets'),
       Store.lireReferentiel('backlogs'),
       Store.lireDernierLot(),
@@ -3095,7 +3389,9 @@
       Store.lireMeta('empreintes', {}),
       Store.lireMeta('boite_envoi', []),
     ]).then(function (r) {
-      S.notes = r[0];
+      // Les notes en dernier : un geste fait pendant les autres lectures y est déjà.
+      return relireNotes().then(function () { return r; });
+    }).then(function (r) {
       // Relus une seule fois, à l'ouverture : ensuite, c'est l'état en mémoire qui est juste.
       if (!S.pret) {
         S.liaison = r[12];
@@ -3152,15 +3448,6 @@
           Store.ecrireMeta('courses_envoyees', envoyeesConnues).catch(function () {});
         }
       }
-      // Une cible qui a disparu du référentiel repasse « Sans projet » : le téléphone ne
-      // propose jamais une cible qu'il ne connaît plus.
-      if (S.cible && !S.projets.some(function (p) { return p.cle === S.cible; })) {
-        S.cible = null;
-        S.cibleNom = '';
-      }
-      // Un genre devenu impossible (référentiel rechargé) retombe sur la note libre.
-      // Jamais sous une fiche déjà remplie : elle disparaîtrait de l'écran toute seule.
-      if (!saisieEnCours()) assainirGenre();
       render();
       // La notification « X à envoyer » suit l'état réel de la file (avenant A8).
       mettreAJourNotificationEnvoi();
@@ -3176,66 +3463,60 @@
     if (el.classList.contains('calque') && evenement.target.closest('.feuille')) return;
     var action = el.dataset.action;
 
-    // Le bandeau de succès s'efface au premier geste qui suit (avenant A3) — il a dit ce
-    // qu'il avait à dire.
-    if (S.succes && action !== 'aller-projet') {
-      S.succes = null;
-    }
-
     if (action === 'onglet') {
-      lireSaisie();
       S.ecran = el.dataset.cible;
+      if (S.ecran === 'backlogs' || S.ecran === 'idees') S.vueProjets = S.ecran;
       render();
       window.scrollTo(0, 0);
-    } else if (action === 'aller-projet') {
-      // Le bandeau collant ramène au choix du projet (avenant A1).
+    } else if (action === 'retour') {
+      reculer();
+    } else if (action === 'annuler') {
+      var inverse = S.annuler;
+      effacerMessage();
+      if (inverse) inverse();
+    } else if (action === 'note-nouvelle') {
+      ouvrirNote(null);
+      champRiche().focus();
+    } else if (action === 'note-ouvrir') {
+      var ouverte = noteDe(el.dataset.uuid);
+      if (ouverte) ouvrirNote(ouverte);
+    } else if (action === 'note-dicter') {
+      dicter();
+    } else if (action === 'note-epingler') {
+      epinglerNote();
+    } else if (action === 'note-fiche') {
+      ficheDepuisNote(el.dataset.genre);
+    } else if (action === 'note-etat') {
       lireSaisie();
-      S.ecran = 'note';
-      render();
-      var blocProjet = document.getElementById('bloc-projet');
-      if (blocProjet) blocProjet.scrollIntoView({ block: 'center' });
+      changerEtat(el.dataset.etat).catch(signalerSouci);
+    } else if (action === 'fiche-enregistrer') {
+      enregistrerFiche();
+    } else if (action === 'fiche-en-note') {
+      ficheEnNote();
+    } else if (action === 'notes-filtre') {
+      S.filtre = el.dataset.cle || null;
+      repeindreListe();
+    } else if (action === 'notes-archives') {
+      S.voirArchives = !S.voirArchives;
+      repeindreListe();
+    } else if (action === 'echanges-ouvrir') {
+      poserDessus('echanges');
     } else if (action === 'riche') {
       outilRicheAgir(el.dataset.outil);
-    } else if (action === 'projet') {
-      lireSaisie();
-      S.cible = el.dataset.cle || null;
-      S.cibleNom = el.dataset.nom || '';
-      // Les cibles de la fiche appartiennent au projet : en changer remet colonne et
-      // catégorie à choisir (titre, description, liens et options sont conservés).
-      S.fiche.colonne_id = null;
-      S.fiche.colonne_libelle = '';
-      S.fiche.categorie_id = null;
-      S.fiche.categorie_libelle = '';
-      assainirGenre();
-      render();
-    } else if (action === 'genre') {
-      lireSaisie();
-      S.genre = el.dataset.cle;
-      render();
-    } else if (action === 'ouvrir-calendrier') {
-      lireSaisie();
-      var base = Core.dateValide(S.date) ? S.date : Core.dateISO();
-      S.calendrier = { annee: Number(base.slice(0, 4)), mois: Number(base.slice(5, 7)) - 1, cible: 'note' };
-      render();
     } else if (action === 'ouvrir-calendrier-fiche') {
       var baseFiche = Core.dateValide(S.fiche.date_valeur) ? S.fiche.date_valeur : Core.dateISO();
       S.calendrier = {
         annee: Number(baseFiche.slice(0, 4)),
         mois: Number(baseFiche.slice(5, 7)) - 1,
-        cible: 'fiche',
       };
       render();
     } else if (action === 'cal-mois') {
       var delta = Number(el.dataset.delta);
       var d = new Date(S.calendrier.annee, S.calendrier.mois + delta, 1);
-      S.calendrier = { annee: d.getFullYear(), mois: d.getMonth(), cible: S.calendrier.cible };
+      S.calendrier = { annee: d.getFullYear(), mois: d.getMonth() };
       render();
     } else if (action === 'cal-jour') {
-      if (S.calendrier && S.calendrier.cible === 'fiche') {
-        S.fiche.date_valeur = el.dataset.iso;
-      } else {
-        S.date = el.dataset.iso;
-      }
+      S.fiche.date_valeur = el.dataset.iso;
       S.calendrier = null;
       render();
     } else if (action === 'cal-fermer') {
@@ -3278,56 +3559,6 @@
     } else if (action === 'fiche-retirer-lien') {
       S.fiche.liens.splice(Number(el.dataset.index), 1);
       render();
-    } else if (action === 'enregistrer') {
-      enregistrer();
-    } else if (action === 'annuler-edition') {
-      S.edition = null;
-      remiseAZero();
-      render();
-    } else if (action === 'editer') {
-      var note = S.notes.filter(function (n) { return n.uuid === el.dataset.uuid; })[0];
-      if (!note || note.envoyee) {
-        signalerErreur('Cette note a été envoyée : elle est figée.');
-        return;
-      }
-      if (S.enVol[note.uuid]) {
-        signaler('Cette note est en train de partir vers le PC.');
-        return;
-      }
-      // Ouvrir une note en édition ÉCRASE ce qui est en cours de saisie. C'était le seul
-      // geste de l'application qui détruisait du travail sans un mot — et les notes typées
-      // l'ont aggravé : on perdait une ligne, on perdrait maintenant un formulaire entier.
-      // On demande donc, avec le calque de confirmation déjà employé par « Supprimer ».
-      if (saisieEnCours()) {
-        S.confirmation = {
-          titre: 'Abandonner la saisie en cours ?',
-          texte: "Ce que tu es en train d'écrire n'a pas été enregistré et sera perdu si " +
-            'tu ouvres cette note.',
-          libelle: 'Ouvrir quand même',
-          action: function () { ouvrirEnEdition(note); },
-        };
-        render();
-        return;
-      }
-      ouvrirEnEdition(note);
-    } else if (action === 'supprimer') {
-      var uuid = el.dataset.uuid;
-      S.confirmation = {
-        titre: 'Supprimer cette note ?',
-        texte: "Elle n'a pas encore été envoyée : elle disparaîtra définitivement du téléphone.",
-        libelle: 'Supprimer',
-        action: function () {
-          if (S.enVol[uuid]) {
-            signaler('Trop tard : cette note est en train de partir vers le PC.');
-            return;
-          }
-          Store.supprimerNote(uuid)
-            .then(charger)
-            .then(function () { signalerSucces('Note supprimée.'); })
-            .catch(function (e) { signalerErreur(String(e.message || e)); });
-        },
-      };
-      render();
     } else if (action === 'envoyer') {
       preparerEnvoi('attente');
     } else if (action === 'tout-renvoyer') {
@@ -3345,66 +3576,6 @@
     } else if (action === 'depot-fait') {
       S.depot = null;
       render();
-    } else if (action === 'bascule-envoyees') {
-      S.toutAfficherEnvoyees = !S.toutAfficherEnvoyees;
-      render();
-    } else if (action === 'selection-ouvrir') {
-      S.selection = {};
-      S.ecran = 'file';
-      render();
-      // Les cases sont dans la liste « Envoyées », plus bas : on y emmène Julien, sinon le
-      // bouton semble n'avoir rien fait.
-      var liste = document.querySelector('.note-choix');
-      if (liste) liste.scrollIntoView({ block: 'center' });
-    } else if (action === 'selection-fermer') {
-      S.selection = null;
-      render();
-    } else if (action === 'choisir') {
-      var u = el.dataset.uuid;
-      if (S.selection[u]) delete S.selection[u];
-      else S.selection[u] = true;
-      render();
-    } else if (action === 'selection-tout') {
-      var envoyees = S.notes.filter(function (n) { return n.envoyee; });
-      var toutesCochees = envoyees.every(function (n) { return S.selection[n.uuid]; });
-      S.selection = {};
-      if (!toutesCochees) {
-        envoyees.forEach(function (n) { S.selection[n.uuid] = true; });
-      }
-      render();
-    } else if (action === 'renvoyer-selection') {
-      // Tout est déjà en mémoire : le lot se construit et se télécharge SYNCHRONIQUEMENT,
-      // dans le geste. Aucune écriture : ces notes sont déjà envoyées, on ne fait que
-      // refabriquer un fichier pour le PC, qui dédoublonne par UUID.
-      var choisies = S.notes
-        .filter(function (n) { return n.envoyee && S.selection && S.selection[n.uuid]; })
-        .sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
-      if (choisies.length === 0) {
-        signalerErreur('Coche au moins une note.');
-        return;
-      }
-      var quand = new Date();
-      var idLot = Core.uuid();
-      var nomLot = Core.lotFilename(idLot, quand);
-      var jsonLot = Core.lotJson(Core.buildLot(choisies, idLot, Core.horodatage(quand)));
-      if (S.liaison) {
-        S.dernierLot = { nom: nomLot, json: jsonLot, envoye_le: Core.horodatage(quand), nb: choisies.length };
-        Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
-        S.selection = null;
-        mettreDansLaBoite(nomLot, jsonLot)
-          .then(echangerMaintenant)
-          .catch(function (e) { signalerErreur(String(e.message || e)); });
-        return;
-      }
-      if (!telecharger(nomLot, jsonLot)) {
-        signalerErreur("Le téléchargement n'a pas démarré. Réessaie.");
-        return;
-      }
-      S.dernierLot = { nom: nomLot, json: jsonLot, envoye_le: Core.horodatage(quand), nb: choisies.length };
-      Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
-      S.selection = null;
-      S.depot = { nom: nomLot, nb: choisies.length };
-      render();
     } else if (action === 'activer-notif') {
       demanderNotification();
     } else if (action === 'tester-notif') {
@@ -3416,9 +3587,7 @@
     } else if (action === 'echanger') {
       echangerMaintenant();
     } else if (action === 'liaison-ouvrir') {
-      S.ecran = 'liaison';
-      render();
-      window.scrollTo(0, 0);
+      poserDessus('liaison');
     } else if (action === 'liaison-relier') {
       relier();
     } else if (action === 'liaison-oublier') {
@@ -3691,7 +3860,7 @@
     });
     racine().addEventListener('click', function (e) {
       surClic(e);
-      // Projet, colonne, date, genre : un appui change aussi ce qui est en cours d'écriture.
+      // Colonne, date, maturité : un appui change aussi la fiche en cours.
       enregistrerBrouillon();
     });
     // Un doigt posé, un défilement, une touche : l'écran est occupé pour un instant.
@@ -3700,17 +3869,25 @@
     });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible') {
-        echanger();
+        // L'appli peut être ouverte deux fois (l'icône et Chrome) : l'autre a pu écrire.
+        if (S.pret) relireNotes().then(suivreNoteOuverte).then(listeBientot).catch(function () {}).then(echanger);
       } else {
         // L'application passe derrière : le téléphone peut la fermer sans prévenir.
-        lireSaisie();
-        enregistrerBrouillon();
+        mettreALAbri().then(echanger);
       }
     });
-    window.addEventListener('pagehide', function () {
-      lireSaisie();
-      enregistrerBrouillon();
+    window.addEventListener('pagehide', mettreALAbri);
+    window.addEventListener('popstate', function () {
+      if (retourVoulu) {
+        retourVoulu = false;
+        if (estDessus()) empiler();
+        return;
+      }
+      reculer();
+      if (estDessus()) empiler();
     });
+    // Rechargée sur une note ouverte, l'appli repart de la liste : l'historique aussi.
+    if (history.state && history.state.dessus) history.replaceState(null, '');
     window.addEventListener('online', echanger);
     setInterval(function () {
       if (document.visibilityState === 'visible') echanger();
@@ -3720,7 +3897,12 @@
     racine().addEventListener('change', function (e) {
       var champ = e.target;
       var quoi = champ && champ.dataset && champ.dataset.action;
-      if (quoi === 'courses-coches-seulement') {
+      if (quoi === 'note-projet') {
+        // Un menu garde le focus : sans cela, l'écran se croirait occupé pour toujours.
+        champ.blur();
+        lireSaisie();
+        changerProjet(champ.value || null);
+      } else if (quoi === 'courses-coches-seulement') {
         S.cochesSeulementCourses = champ.checked;
         render();
       } else if (quoi === 'courses-theme') {
@@ -3740,27 +3922,18 @@
     racine().addEventListener('input', function (e) {
       var champ = e.target;
       if (!champ) return;
-      // Reprendre la saisie efface le bandeau de succès (sans re-rendu : il partira au
-      // prochain, le champ garde son focus) — ET DÉSARME LES MINUTEURS. Sans cela, le
-      // rendu différé de la confirmation précédente (2,6 s puis 6 s) réécrivait tout
-      // #app en plein mot : le clavier se refermait, le curseur sautait. Écrire vaut
-      // acquittement (audit du 07-08-2026).
-      if (S.minuteurSucces) {
-        clearTimeout(S.minuteurSucces);
-        S.minuteurSucces = null;
+      // Reprendre la frappe efface le message, et son minuteur avec lui.
+      effacerMessage();
+      if (champ.id === 'notes-recherche') {
+        S.recherche = champ.value;
+        repeindreListe();
+        return;
       }
-      if (S.minuteurMessage) {
-        clearTimeout(S.minuteurMessage);
-        S.minuteurMessage = null;
-      }
-      S.message = null;
-      if (S.succes) S.succes = null;
       if (champ.id === 'liaison-code') {
         S.codeSaisi = champ.value;
         return;
       }
-      brouillonBientot();
-      // Champ riche (fiche ou saisie libre) : le DOM vient d'être modifié par la frappe,
+      // Champ riche (fiche ou note) : le DOM vient d'être modifié par la frappe,
       // on le relit. Aucun repeint ici — ce serait perdre le curseur à chaque touche.
       if (champ.classList && champ.classList.contains('champ-riche-js')) {
         var lu = Core.ecrireModeleRiche(lireRiche(champ, null).lignes);
@@ -3800,6 +3973,7 @@
       // — re-rendre à chaque touche ferait perdre le focus, comme pour la saisie libre.
       var nom = champ.dataset && champ.dataset.champ;
       if (!nom) return;
+      brouillonBientot();
       if (nom === 'lien-libelle' || nom === 'lien-url') {
         var lien = S.fiche.liens[Number(champ.dataset.index)];
         if (lien) lien[nom === 'lien-url' ? 'url' : 'libelle'] = champ.value;
@@ -3818,10 +3992,12 @@
       e.target.value = '';
     });
     render();
-    charger()
+    Store.mettreANiveau()
+      .then(charger)
       .then(remettreBrouillon)
       .then(function () {
         S.pret = true;
+        render();
         echanger();
       })
       .catch(function (e) {
@@ -3837,6 +4013,14 @@
     lireVersion();
   }
 
+  // Tout ce qui est tapé, note ou fiche, passe au stockage.
+  function mettreALAbri() {
+    arreterDictee();
+    lireSaisie();
+    enregistrerBrouillon();
+    return garderNote();
+  }
+
   // Version réellement servie, déduite du nom du cache du service worker.
   function lireVersion() {
     if (!global.caches) return Promise.resolve();
@@ -3847,7 +4031,7 @@
         var v = trouve ? trouve.replace('cockpit-notes-', '') : null;
         if (v && v !== S.version) {
           S.version = v;
-          render();
+          if (!champActif()) render();
         }
       })
       .catch(function () {});

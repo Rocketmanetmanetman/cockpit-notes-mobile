@@ -1,10 +1,11 @@
 // store.js — STOCKAGE de l'application mobile de notes (IndexedDB).
 //
-// Trois magasins, une seule règle d'or : **rien n'est jamais purgé** (§2-4). Une note
-// envoyée est FIGÉE — ni modifiable, ni supprimable (D6) —, et le garde-fou vit ici, pas
-// dans l'interface : c'est le stockage qui refuse, quelle que soit la façon dont on
-// l'appelle. La restauration auto-réparante du PC (« Tout renvoyer ») suppose que le
-// téléphone a tout gardé.
+// Trois magasins, une seule règle d'or : **rien n'est jamais purgé**. Une note supprimée change
+// d'état, elle ne disparaît pas : « Tout renvoyer » répare le PC après une restauration de
+// sauvegarde, et suppose que le téléphone a tout gardé.
+//
+// Depuis le 23-12-2026, une note envoyée se corrige. Le magasin `envois` ne sert plus qu'à
+// savoir, une fois, ce que l'ancienne version avait déjà envoyé (`mettreANiveau`).
 //
 // **Le service worker ne touche JAMAIS ce magasin** : une mise à jour de l'application ne
 // peut donc pas perdre une note.
@@ -13,6 +14,7 @@
 
   var NOM_BASE = 'cockpit-notes-mobile';
   var VERSION_BASE = 1;
+  var Core = global.Core;
   var base = null;
 
   function ouvrir() {
@@ -56,105 +58,83 @@
     return navigator.storage.persist().catch(function () { return false; });
   }
 
-  // Compteur monotone persisté : il donne un ORDRE STABLE aux notes, indépendant de la
-  // date de saisie (que Julien peut reculer à la main).
-  function prochaineSeq() {
-    return transaction(['meta'], 'readwrite').then(function (t) {
-      var magasin = t.objectStore('meta');
-      return promesse(magasin.get('seq')).then(function (ligne) {
-        var suivant = (ligne && ligne.valeur ? ligne.valeur : 0) + 1;
-        return promesse(magasin.put({ cle: 'seq', valeur: suivant })).then(function () {
-          return suivant;
-        });
-      });
+  function terminee(t) {
+    return new Promise(function (resoudre, rejeter) {
+      t.oncomplete = function () { resoudre(); };
+      t.onerror = t.onabort = function () { rejeter(t.error || new Error('enregistrement impossible')); };
     });
   }
 
-  function toutes(magasin) {
-    return transaction([magasin], 'readonly').then(function (t) {
-      return promesse(t.objectStore(magasin).getAll());
-    });
-  }
-
-  // Toutes les notes, les plus récemment saisies en tête.
+  // Toutes les notes, corbeille comprise : épinglées, puis les dernières modifiées.
   function listerNotes() {
-    return Promise.all([toutes('notes'), toutes('envois')]).then(function (r) {
-      var envoyees = {};
-      r[1].forEach(function (e) { envoyees[e.uuid] = e; });
-      return r[0]
-        .map(function (n) {
-          var e = envoyees[n.uuid];
-          return Object.assign({}, n, { envoyee: !!e, envoye_le: e ? e.envoye_le : null });
-        })
-        .sort(function (a, b) { return (b.seq || 0) - (a.seq || 0); });
+    return transaction(['notes'], 'readonly').then(function (t) {
+      return promesse(t.objectStore('notes').getAll()).then(Core.trierNotes);
     });
   }
 
-  function estEnvoyee(uuid) {
-    return transaction(['envois'], 'readonly').then(function (t) {
-      return promesse(t.objectStore('envois').get(uuid)).then(function (e) { return !!e; });
-    });
-  }
-
-  function ajouterNote(note) {
-    return transaction(['notes'], 'readwrite').then(function (t) {
-      return promesse(t.objectStore('notes').add(note));
-    });
-  }
-
-  // Modification refusée dès l'envoi (D6) — le garde-fou est ici, jamais seulement dans
-  // l'interface.
-  function modifierNote(uuid, champs) {
-    return estEnvoyee(uuid).then(function (figee) {
-      if (figee) throw new Error('Cette note a été envoyée : elle ne peut plus être modifiée.');
-      return transaction(['notes'], 'readwrite').then(function (t) {
-        var magasin = t.objectStore('notes');
-        return promesse(magasin.get(uuid)).then(function (note) {
-          if (!note) throw new Error('Note introuvable.');
-          return promesse(magasin.put(Object.assign({}, note, champs)));
+  // Les notes d'avant le 23-12-2026 reçoivent ce qui leur manque. Sans effet ensuite.
+  function mettreANiveau() {
+    return transaction(['notes', 'envois'], 'readwrite').then(function (t) {
+      var magasin = t.objectStore('notes');
+      var fin = terminee(t);
+      promesse(magasin.getAll()).then(function (notes) {
+        return promesse(t.objectStore('envois').getAllKeys()).then(function (envoyees) {
+          notes.forEach(function (n) {
+            var neuve = Core.mettreNoteANiveau(n, envoyees.indexOf(n.uuid) !== -1);
+            if (neuve !== n) magasin.put(neuve);
+          });
         });
       });
+      return fin;
     });
   }
 
-  function supprimerNote(uuid) {
-    return estEnvoyee(uuid).then(function (figee) {
-      if (figee) throw new Error('Cette note a été envoyée : elle ne peut plus être supprimée.');
-      return transaction(['notes'], 'readwrite').then(function (t) {
-        return promesse(t.objectStore('notes').delete(uuid));
+  // La SEULE façon d'écrire une note : lire, changer, dater après la version en place, reposer,
+  // en une transaction. `naissance` : ce qu'il faut pour la créer si elle n'existe pas encore.
+  // Écrire dans une note que le PC vient de jeter la ressort : sinon la frappe irait à la
+  // corbeille sans qu'on le voie.
+  function ecrireNote(uuid, champs, naissance) {
+    return transaction(['notes'], 'readwrite').then(function (t) {
+      var magasin = t.objectStore('notes');
+      var fin = terminee(t);
+      return promesse(magasin.get(uuid)).then(function (note) {
+        if (!note && !naissance) throw new Error('Note introuvable.');
+        var suite = Object.assign(
+          { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
+          note || naissance, champs, { uuid: uuid },
+        );
+        if (champs.texte !== undefined && !champs.etat && suite.etat === 'corbeille') suite.etat = 'active';
+        suite.modifie_le = Core.heureApres(note && note.modifie_le);
+        magasin.put(suite);
+        return fin.then(function () { return suite; });
       });
     });
   }
 
-  // « En attente d'envoi » = UUID absent du magasin des envois. Marquer un envoi ne touche
-  // JAMAIS la donnée d'origine.
-  function enAttente() {
-    return listerNotes().then(function (notes) {
-      return notes.filter(function (n) { return !n.envoyee; }).sort(function (a, b) {
-        return (a.seq || 0) - (b.seq || 0);
+  // `parties` : les notes telles qu'envoyées. Une note corrigée pendant l'envoi garde une heure
+  // différente de celle qu'on marque : elle repartira.
+  function marquerTransmises(parties) {
+    return transaction(['notes'], 'readwrite').then(function (t) {
+      var magasin = t.objectStore('notes');
+      parties.forEach(function (partie) {
+        promesse(magasin.get(partie.uuid)).then(function (note) {
+          if (note) magasin.put(Object.assign({}, note, { transmis_le: partie.modifie_le }));
+        });
       });
+      return terminee(t);
     });
   }
 
-  // Tout l'historique, envoyées comprises — c'est « Tout renvoyer », l'outil de réparation
-  // après une restauration de sauvegarde du PC (le PC dédoublonne par UUID).
-  function tout() {
-    return listerNotes().then(function (notes) {
-      return notes.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
-    });
-  }
-
-  function marquerEnvoyees(uuids, lot, envoyeLe) {
-    return transaction(['envois'], 'readwrite').then(function (t) {
-      var magasin = t.objectStore('envois');
-      // `put` idempotent : renvoyer une note déjà envoyée ne casse rien.
-      uuids.forEach(function (uuid) {
-        magasin.put({ uuid: uuid, lot: lot, envoye_le: envoyeLe });
+  // Pose les notes du PC, en une transaction : une frappe enregistrée au même moment passe
+  // avant ou après, jamais au milieu.
+  function adopterNotes(notes, corbeille) {
+    return transaction(['notes'], 'readwrite').then(function (t) {
+      var magasin = t.objectStore('notes');
+      var fin = terminee(t);
+      promesse(magasin.getAll()).then(function (locales) {
+        Core.fusionnerNotes(locales, notes, corbeille).forEach(function (n) { magasin.put(n); });
       });
-      return new Promise(function (resoudre, rejeter) {
-        t.oncomplete = function () { resoudre(); };
-        t.onerror = function () { rejeter(t.error); };
-      });
+      return fin;
     });
   }
 
@@ -219,14 +199,11 @@
   global.Store = {
     ouvrir: ouvrir,
     demanderPersistance: demanderPersistance,
-    prochaineSeq: prochaineSeq,
-    ajouterNote: ajouterNote,
-    modifierNote: modifierNote,
-    supprimerNote: supprimerNote,
     listerNotes: listerNotes,
-    enAttente: enAttente,
-    tout: tout,
-    marquerEnvoyees: marquerEnvoyees,
+    mettreANiveau: mettreANiveau,
+    ecrireNote: ecrireNote,
+    marquerTransmises: marquerTransmises,
+    adopterNotes: adopterNotes,
     enregistrerReferentiel: enregistrerReferentiel,
     lireReferentiel: lireReferentiel,
     enregistrerDernierLot: enregistrerDernierLot,
