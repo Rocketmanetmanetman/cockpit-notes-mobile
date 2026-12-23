@@ -203,6 +203,45 @@
     };
   }
 
+  // ---- La liaison avec le PC (23-12-2026) ----
+  //
+  // Un relais Google privé porte les échanges. Son adresse et sa clé arrivent dans
+  // UN code, collé une seule fois.
+  // ⚠️ **Ce fichier est PUBLIC** : jamais d'adresse, de clé ni de code ici, même en exemple.
+  var PREFIXE_LIAISON = 'RELAIS-COCKPIT-1:';
+
+  function parseCodeLiaison(texte) {
+    var brut = String(texte == null ? '' : texte).replace(/\s+/g, '');
+    if (brut.indexOf(PREFIXE_LIAISON) !== 0) {
+      return { ok: false, erreur: "Ce n'est pas un code de liaison du Cockpit (il commence par " + PREFIXE_LIAISON + ').' };
+    }
+    var abime = { ok: false, erreur: 'Code de liaison abîmé : recopie-le en entier.' };
+    var lu;
+    try {
+      var b64 = brut.slice(PREFIXE_LIAISON.length).replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+      while (b64.length % 4) b64 += '=';
+      lu = JSON.parse(atob(b64));
+    } catch (e) {
+      return abime;
+    }
+    // L'adresse ne peut être QUE celle d'une application Web Google : un code trafiqué ne
+    // doit pas pouvoir envoyer les notes ailleurs.
+    if (!lu || typeof lu.url !== 'string' ||
+      !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(lu.url)) return abime;
+    if (typeof lu.cle !== 'string' || !/^[0-9a-f]{64}$/.test(lu.cle)) return abime;
+    return { ok: true, url: lu.url, cle: lu.cle };
+  }
+
+  // La liste faite sur le téléphone cède-t-elle la place à celle du fichier reçu ?
+  // ⚠️ Quand on sait quel envoi l'a portée, il faut que le PC l'ait LU : le fichier du PC
+  // peut être plus récent sans la connaître (un article corrigé là-bas pendant que l'envoi
+  // voyage), et la liste disparaîtrait des mains en plein magasin.
+  function listeTelRemplacee(listeTel, genereLe, lotsRecus) {
+    if (!listeTel) return false;
+    if (listeTel.lot) return (lotsRecus || []).indexOf(listeTel.lot) !== -1;
+    return String(genereLe || '') >= String(listeTel.genere_le || '');
+  }
+
   // ---- Notes typées : la fiche (SPEC notes typées §4.2-§4.3) ----
   //
   // La « fiche » est l'état du formulaire Ticket ou Idée sur le téléphone. Sa validation
@@ -1353,6 +1392,9 @@
 
 
   global.Core = {
+    PREFIXE_LIAISON: PREFIXE_LIAISON,
+    parseCodeLiaison: parseCodeLiaison,
+    listeTelRemplacee: listeTelRemplacee,
     FORMAT_LOT: FORMAT_LOT,
     FORMAT_PROJETS: FORMAT_PROJETS,
     FORMAT_BACKLOGS: FORMAT_BACKLOGS,

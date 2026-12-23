@@ -128,6 +128,23 @@
     saisieCourses: null,
     lotCoursesPret: null,
     dernierLotCourses: null,
+    // ---- Échanges automatiques (23-12-2026) ----
+    // { url, cle } ou `null`. Sans liaison, tout marche par fichier, comme avant.
+    liaison: null,
+    codeSaisi: '',
+    // Dernier échange réussi, dernier échec : gardés, pour se lire même après fermeture.
+    echange: {},
+    echangeManuel: false,
+    // Empreinte de chaque fichier du PC déjà en place : le relais répond « inchangé ».
+    empreintes: {},
+    // Fichiers reçus mais pas encore posés à l'écran, parce qu'on était en train d'écrire.
+    recu: {},
+    // Fichiers à déposer (courses, renvois) : gardés ici jusqu'au « ok » du relais.
+    boite: [],
+    // Notes en train de partir : ni modifiables, ni supprimables le temps de l'envoi.
+    enVol: {},
+    // Vrai une fois l'état relu et le brouillon remis : rien ne part avant.
+    pret: false,
     // Minuteur de la recherche : la liste ne se recompose qu'à l'arrêt de la frappe.
     minuteurRecherche: null,
   };
@@ -186,13 +203,25 @@
     return S.notes.filter(function (n) { return !n.envoyee; }).length;
   }
 
+  // L'état des échanges en quelques mots, visible de partout.
+  function phraseEtat(attente) {
+    var notes = attente === 1 ? '1 note' : attente + ' notes';
+    if (!S.liaison) return attente === 0 ? 'Tout est envoyé' : notes + ' à envoyer';
+    if (S.echange.echec) {
+      return (attente > 0 ? notes + ' en attente · ' : '') +
+        (S.echange.refus ? 'liaison à refaire' : 'PC pas joint');
+    }
+    if (attente > 0) return notes + ' en route';
+    return S.boite.length > 0 ? 'Envoi en cours' : 'À jour avec le PC';
+  }
+
   function entete() {
     var attente = nbEnAttente();
     return (
       '<header class="entete">' +
       '<h1 class="marque">Notes</h1>' +
-      '<span class="compteur' + (attente > 0 ? ' compteur-actif' : '') + '">' +
-      (attente === 0 ? 'Tout est envoyé' : attente === 1 ? '1 note à envoyer' : attente + ' notes à envoyer') +
+      '<span class="compteur' + (attente > 0 || (S.liaison && S.echange.echec) ? ' compteur-actif' : '') + '">' +
+      ech(phraseEtat(attente)) +
       '</span>' +
       (S.version ? '<span class="version">' + ech(S.version) + '</span>' : '') +
       '</header>'
@@ -242,8 +271,11 @@
     return S.cible !== null && S.backlogs.length > 0 && projetBacklog(S.cible) === null;
   }
 
-  var REMEDE_POUSSER = ' Sur le PC : Réglages → « Pousser maintenant », puis recharge ' +
-    'backlogs.json ici.';
+  function remedePousser() {
+    return S.liaison
+      ? ' Laisse le Cockpit ouvert sur le PC une minute : ça se met à jour tout seul.'
+      : ' Sur le PC : Réglages → « Pousser maintenant », puis recharge backlogs.json ici.';
+  }
 
   // Pourquoi « Ticket » est grisé — `null` si possible (§4.6).
   function motifTicket() {
@@ -251,9 +283,9 @@
     if (Core.colonnesCiblables(projetBacklog(S.cible)).length === 0) {
       return projetHorsInstantane()
         ? 'Ce projet ne figure pas encore dans ton instantané des backlogs : ses colonnes ' +
-          'sont inconnues ici.' + REMEDE_POUSSER
+          'sont inconnues ici.' + remedePousser()
         : 'Tickets indisponibles : cet instantané des backlogs date d\'avant les notes ' +
-          'typées.' + REMEDE_POUSSER;
+          'typées.' + remedePousser();
     }
     return null;
   }
@@ -265,13 +297,13 @@
     if (categories === null) {
       return projetHorsInstantane()
         ? 'Ce projet ne figure pas encore dans ton instantané des backlogs : ses ' +
-          'catégories sont inconnues ici.' + REMEDE_POUSSER
+          'catégories sont inconnues ici.' + remedePousser()
         : 'Idées indisponibles : cet instantané des backlogs date d\'avant les notes ' +
-          'typées.' + REMEDE_POUSSER;
+          'typées.' + remedePousser();
     }
     if (categories.length === 0) {
       return 'Ce projet n\'a pas encore de catégorie : crée-la dans son Tableau à idées ' +
-        'sur le PC, repousse, puis recharge backlogs.json.';
+        'sur le PC' + (S.liaison ? '.' : ', repousse, puis recharge backlogs.json.');
     }
     return null;
   }
@@ -668,14 +700,17 @@
     }
 
     return (
-      // Bloc d'envoi, NETTEMENT séparé du bouton d'enregistrement (écran précédent).
+      blocLiaison() +
+      // Bloc d'envoi, NETTEMENT séparé du bouton d'enregistrement (écran précédent). Avec la
+      // liaison, c'est le chemin de secours : il reste entier, et ne sert que si elle tombe.
       '<section class="bloc bloc-envoi">' +
-      '<h2 class="titre-bloc">Envoi vers le PC</h2>' +
+      '<h2 class="titre-bloc">' + (S.liaison ? 'Secours : par fichier' : 'Envoi vers le PC') + '</h2>' +
       '<p class="explication">Le fichier se télécharge sur le téléphone : dépose-le ensuite dans le ' +
       'dossier Google Drive du Cockpit.</p>' +
       '<button type="button" class="bouton bouton-fort" data-action="envoyer"' +
       (attente.length === 0 ? ' disabled' : '') + '>' +
-      (attente.length === 0 ? 'Rien à envoyer' : 'Envoyer ' + attente.length + (attente.length === 1 ? ' note' : ' notes')) +
+      (attente.length === 0 ? 'Rien à envoyer' : 'Envoyer ' + attente.length + (attente.length === 1 ? ' note' : ' notes') +
+        (S.liaison ? ' par fichier' : '')) +
       '</button>' +
       // Les trois outils de renvoi vivent ENSEMBLE, ici : les chercher au fond d'une autre
       // section ne se devine pas (le renvoi sélectif y était, invisible, tout en bas).
@@ -732,6 +767,60 @@
     );
   }
 
+  // L'état de la liaison, en tête de la File. Sans liaison : la proposition de la faire.
+  function blocLiaison() {
+    if (!S.liaison) {
+      return (
+        '<section class="bloc">' +
+        '<h2 class="titre-bloc">Échanges automatiques</h2>' +
+        '<p class="explication">Relie ce téléphone au PC une fois : tout part et arrive ensuite ' +
+        'tout seul.</p>' +
+        '<button type="button" class="bouton bouton-fort" data-action="liaison-ouvrir">Relier au PC</button>' +
+        '</section>'
+      );
+    }
+    return (
+      '<section class="bloc">' +
+      '<h2 class="titre-bloc">Échanges automatiques</h2>' +
+      '<p class="indicateur">Dernier échange réussi : ' +
+      (S.echange.ok_le ? ech(Core.horodatageFr(S.echange.ok_le)) : '<strong>aucun pour l\'instant</strong>') + '</p>' +
+      (S.echange.echec
+        ? '<p class="indicateur"><strong>' + ech(S.echange.echec) + '</strong> Rien n\'est perdu : ' +
+          (S.echange.refus ? 'refais la liaison et tout repartira.' : 'ça repartira tout seul.') + '</p>'
+        : '') +
+      '<button type="button" class="bouton bouton-fort" data-action="echanger"' +
+      (S.echangeManuel ? ' disabled' : '') + '>' +
+      (S.echangeManuel ? 'Échange en cours…' : 'Échanger maintenant') + '</button>' +
+      '<button type="button" class="bouton bouton-doux" data-action="liaison-ouvrir">Liaison avec le PC</button>' +
+      '</section>'
+    );
+  }
+
+  // Un seul champ, collé UNE fois. Le code n'est gardé qu'après un essai réussi, et n'est
+  // plus jamais réaffiché : il ouvre tout le backlog.
+  function ecranLiaison() {
+    var retour = '<button type="button" class="bouton bouton-doux" data-action="onglet" data-cible="file">← Retour</button>';
+    if (S.liaison) {
+      return (
+        '<section class="bloc">' + retour +
+        '<h2 class="titre-bloc">Liaison avec le PC</h2>' +
+        '<p class="explication">Ce téléphone est relié. Le code n\'est plus jamais affiché.</p>' +
+        '<button type="button" class="bouton bouton-danger" data-action="liaison-oublier">Oublier la liaison</button>' +
+        '</section>'
+      );
+    }
+    return (
+      '<section class="bloc">' + retour +
+      '<h2 class="titre-bloc">Liaison avec le PC</h2>' +
+      '<p class="explication">Colle ici le code de liaison, en entier.</p>' +
+      '<input class="champ" type="text" id="liaison-code" autocomplete="off" autocapitalize="off" ' +
+      'spellcheck="false" placeholder="' + Core.PREFIXE_LIAISON + '…" value="' + ech(S.codeSaisi) + '">' +
+      '<button type="button" class="bouton bouton-fort" data-action="liaison-relier"' +
+      (S.echangeManuel ? ' disabled' : '') + '>' + (S.echangeManuel ? 'Essai en cours…' : 'Relier') + '</button>' +
+      '</section>'
+    );
+  }
+
   // Le bloc « Notifications » de la File (second avenant). Il ne se contente pas de
   // proposer : il DIT ce qui s'est passé à la dernière tentative, parce qu'une
   // notification qui n'apparaît pas n'a autrement aucune trace visible.
@@ -760,8 +849,8 @@
       bouton +
       '<p class="indicateur indicateur-diagnostic">Dernière tentative : ' +
       ech(S.diagnosticNotif) + '</p>' +
-      '<p class="explication">L\'application ne parle à aucun serveur : le rappel se pose ' +
-      'quand elle est ouverte, puis reste dans la barre jusqu\'à l\'envoi.</p>' +
+      '<p class="explication">Le rappel se pose quand l\'application est ouverte, puis reste ' +
+      'dans la barre jusqu\'à l\'envoi.</p>' +
       '</section>'
     );
   }
@@ -830,13 +919,15 @@
   function ecranBacklogs() {
     var bandeau =
       '<div class="bandeau-fraicheur">' +
-      '<p class="bandeau-titre">Rafraîchis pour voir l\'état à jour</p>' +
+      '<p class="bandeau-titre">' + (S.liaison ? 'Se met à jour tout seul' : 'Rafraîchis pour voir l\'état à jour') + '</p>' +
       '<p class="bandeau-detail">' +
       (S.backlogsGenereLe
         ? 'dernier instantané du ' + Core.horodatageFr(S.backlogsGenereLe)
         : 'aucun instantané reçu') +
       '</p>' +
-      '<button type="button" class="bouton bouton-fort" data-action="importer-ref">Rafraîchir</button>' +
+      (S.liaison
+        ? boutonEchanger('Rafraîchir')
+        : '<button type="button" class="bouton bouton-fort" data-action="importer-ref">Rafraîchir</button>') +
       '</div>';
 
     if (S.backlogs.length === 0) {
@@ -957,13 +1048,15 @@
   function ecranIdees() {
     var bandeau =
       '<div class="bandeau-fraicheur">' +
-      '<p class="bandeau-titre">Rafraîchis pour voir l\'état à jour</p>' +
+      '<p class="bandeau-titre">' + (S.liaison ? 'Se met à jour tout seul' : 'Rafraîchis pour voir l\'état à jour') + '</p>' +
       '<p class="bandeau-detail">' +
       (S.backlogsGenereLe
         ? 'dernier instantané du ' + Core.horodatageFr(S.backlogsGenereLe)
         : 'aucun instantané reçu') +
       '</p>' +
-      '<button type="button" class="bouton bouton-fort" data-action="importer-ref">Rafraîchir</button>' +
+      (S.liaison
+        ? boutonEchanger('Rafraîchir')
+        : '<button type="button" class="bouton bouton-fort" data-action="importer-ref">Rafraîchir</button>') +
       '</div>';
 
     if (S.backlogs.length === 0) {
@@ -1230,6 +1323,7 @@
     var corps =
       S.ecran === 'note' ? ecranNote()
         : S.ecran === 'file' ? ecranFile()
+        : S.ecran === 'liaison' ? ecranLiaison()
           : S.ecran === 'idees' ? ecranIdees()
             : S.ecran === 'courses' ? ecranCourses()
               : ecranBacklogs();
@@ -1406,9 +1500,18 @@
   }
 
   function boutonImportCourses() {
+    if (S.liaison) return boutonEchanger('Recevoir maintenant');
     return (
       '<button type="button" class="bouton bouton-fort" data-action="courses-importer">' +
       'Recevoir du PC</button>'
+    );
+  }
+
+  function boutonEchanger(libelle) {
+    return (
+      '<button type="button" class="bouton bouton-fort" data-action="echanger"' +
+      (S.echangeManuel ? ' disabled' : '') + '>' +
+      (S.echangeManuel ? 'Échange en cours…' : libelle) + '</button>'
     );
   }
 
@@ -1620,8 +1723,8 @@
       // son côté en recevant le fichier.
       '<h2 class="titre-bloc">Envoyer au PC</h2>' +
       '<p class="explication">Ta liste s\'affiche tout de suite dans <strong>Liste à faire</strong>. ' +
-      'Le fichier se télécharge : dépose-le dans le dossier <strong>synchronisation cockpit</strong> ' +
-      'de Google Drive, puis sur le PC, onglet Courses : <strong>Synchroniser</strong>. ' +
+      (S.liaison ? 'Le PC la reçoit tout seul. ' : 'Le fichier se télécharge : dépose-le dans le dossier <strong>synchronisation cockpit</strong> ' +
+      'de Google Drive, puis sur le PC, onglet Courses : <strong>Synchroniser</strong>. ') +
       'Un envoi ajoute ses coches à celles du PC — sauf après un « Tout décocher » fait ici.</p>' +
       (S.remiseCourses && S.remiseCourses.lots.length === 0
         ? '<p class="indicateur"><strong>Tout est décoché ici.</strong> Le PC décochera tout ' +
@@ -1655,13 +1758,20 @@
       '<h2 class="titre-bloc">Recevoir du PC</h2>' +
       // ⚠️ Le pendant EXACT du bouton du PC « Envoyer vers le téléphone » (08-10-2026) : les
       // deux noms se répondent, et ce texte nomme l'autre, pour qu'on sache d'où ça part.
-      '<p class="explication">Après <strong>Envoyer vers le téléphone</strong> sur le PC : ta ' +
-      'liste à faire, tes coches et le référentiel se mettent à jour ici. Choisis ' +
-      '<strong>' + ech(Core.NOM_FICHIER_PC) + '</strong> dans le dossier synchronisation cockpit : ' +
-      'c\'est le seul, il est toujours à jour.</p>' +
+      (S.liaison
+        ? '<p class="explication">Ta liste à faire, tes coches et le référentiel se mettent à ' +
+          'jour tout seuls.</p>'
+        : '<p class="explication">Après <strong>Envoyer vers le téléphone</strong> sur le PC : ta ' +
+          'liste à faire, tes coches et le référentiel se mettent à jour ici. Choisis ' +
+          '<strong>' + ech(Core.NOM_FICHIER_PC) + '</strong> dans le dossier synchronisation cockpit : ' +
+          'c\'est le seul, il est toujours à jour.</p>') +
       '<p class="indicateur">Dernier fichier reçu : écrit par le PC le ' +
       ech(Core.horodatageFr(S.courses.genere_le)) + '</p>' +
       boutonImportCourses() +
+      (S.liaison
+        ? '<button type="button" class="bouton bouton-doux" data-action="courses-importer">' +
+          'Choisir le fichier à la main</button>'
+        : '') +
       '</section>'
     );
   }
@@ -1770,6 +1880,36 @@
 
   // ---- Import et fabrication de fichiers ----
 
+  /**
+   * Range un fichier du PC et ses conséquences dans le stockage, sans toucher à l'écran.
+   * Écrit AVANT le rechargement (08-10-2026) — `charger` relit tout depuis le stockage :
+   *  1. les coches envoyées que le PC dit avoir lues s'en vont : il les porte désormais
+   *     lui-même, et c'est lui qui fait foi ;
+   *  2. la liste faite ici cède la place à celle du PC (`Core.listeTelRemplacee`) — c'est
+   *     par là que remontent les modifications faites là-bas ;
+   *  3. une remise à zéro que le PC a LUE se lève : ses coches sont désormais celles du
+   *     téléphone. Pas lue, elle reste — et les coches du PC restent cachées.
+   */
+  function poserCourses(texte, resultat) {
+    var envoyees = Core.oublierEnvoyees(S.cochesEnvoyees, resultat.lots_recus);
+    var bilan = {
+      arrivees: Object.keys(S.cochesEnvoyees).length - Object.keys(envoyees).length,
+      listeRemplacee: Core.listeTelRemplacee(S.listeTel, resultat.genere_le, resultat.lots_recus),
+    };
+    var remiseLevee = !!S.remiseCourses && S.remiseCourses.lots.some(function (l) {
+      return resultat.lots_recus.indexOf(l) !== -1;
+    });
+    return Store.enregistrerReferentiel('courses', texte)
+      .then(function () {
+        return remiseLevee ? Store.ecrireMeta('courses_remise', null) : null;
+      })
+      .then(function () { return Store.ecrireMeta('courses_envoyees', envoyees); })
+      .then(function () {
+        return bilan.listeRemplacee ? Store.ecrireMeta('courses_liste_tel', null) : null;
+      })
+      .then(function () { return bilan; });
+  }
+
   function chargerFichierCourses(fichier) {
     var lecteur = new FileReader();
     lecteur.onload = function () {
@@ -1781,37 +1921,19 @@
       }
       var actuel = S.courses ? S.courses.genere_le : null;
       var appliquer = function () {
-        // ⚠️ **Deux conséquences du fichier du PC, écrites AVANT le rechargement**
-        // (08-10-2026) — `charger` relit tout depuis le stockage :
-        //  1. ses coches envoyées que le PC dit avoir lues s'en vont : il les porte
-        //     désormais lui-même, et c'est lui qui fait foi ;
-        //  2. un fichier PLUS RÉCENT que la liste faite ici la remplace par la sienne —
-        //     c'est par là que remontent les modifications faites sur le PC. Un fichier
-        //     plus ancien (copie en cache de Drive) ne l'écrase jamais.
-        var envoyees = Core.oublierEnvoyees(S.cochesEnvoyees, resultat.lots_recus);
-        var arrivees = Object.keys(S.cochesEnvoyees).length - Object.keys(envoyees).length;
-        var listeRemplacee = !!S.listeTel && resultat.genere_le >= S.listeTel.genere_le;
-        //  3. une remise à zéro que le PC a LUE se lève : ses coches, désormais, sont celles
-        //     du téléphone. Pas lue, elle reste — et les coches du PC restent cachées.
-        var remiseLevee = !!S.remiseCourses && S.remiseCourses.lots.some(function (l) {
-          return resultat.lots_recus.indexOf(l) !== -1;
-        });
-        Store.enregistrerReferentiel('courses', texte)
-          .then(function () {
-            return remiseLevee ? Store.ecrireMeta('courses_remise', null) : null;
+        oublierEmpreinte('courses');
+        poserCourses(texte, resultat)
+          .then(function (bilan) {
+            return charger().then(function () { return bilan; });
           })
-          .then(function () { return Store.ecrireMeta('courses_envoyees', envoyees); })
-          .then(function () {
-            return listeRemplacee ? Store.ecrireMeta('courses_liste_tel', null) : null;
-          })
-          .then(charger)
-          .then(function () {
+          .then(function (bilan) {
+            var arrivees = bilan.arrivees;
             signalerSucces('Reçu du PC — fichier écrit le ' +
               Core.horodatageFr(resultat.genere_le) + '.' +
               (arrivees > 0
                 ? ' ' + arrivees + (arrivees === 1 ? ' coche envoyée est bien arrivée.' : ' coches envoyées sont bien arrivées.')
                 : '') +
-              (listeRemplacee ? ' Liste à faire : celle du PC.' : ''));
+              (bilan.listeRemplacee ? ' Liste à faire : celle du PC.' : ''));
           })
           .catch(function (e) { signalerErreur(String(e.message || e)); });
       };
@@ -1870,6 +1992,7 @@
     // n'importe quel ordre de lecture.
     var remise = !!S.remiseCourses;
     var aEnvoyer = remise ? cochesConnues() : S.cochesCourses;
+    liste.lot = lotUuid;
     S.lotCoursesPret = {
       nom: Core.cochesFilename(lotUuid, maintenant),
       json: Core.documentJson(
@@ -1880,11 +2003,16 @@
       liste: liste,
       lignes: lignes,
     };
+    // Relié au PC, un appui suffit. La question ne reste que si le PC va tout décocher.
+    if (S.liaison && !remise) {
+      envoyerCochesMaintenant();
+      return;
+    }
     S.confirmation = {
       titre: 'Envoyer au PC ?',
       texte:
-        locales + (locales === 1 ? ' coche part' : ' coches partent') + ' vers le PC, ' +
-        'dans un fichier à déposer dans Google Drive. Ta liste à faire (' + lignes +
+        locales + (locales === 1 ? ' coche part' : ' coches partent') + ' vers le PC' +
+        (S.liaison ? '. ' : ', dans un fichier à déposer dans Google Drive. ') + 'Ta liste à faire (' + lignes +
         (lignes === 1 ? ' article' : ' articles') + ') s\'affiche tout de suite ici. ' +
         (remise
           ? 'Tu as tout décoché ici : le PC va d\'abord TOUT décocher, puis cocher ' +
@@ -1905,7 +2033,11 @@
     var pret = S.lotCoursesPret;
     S.lotCoursesPret = null;
     if (!pret) return;
-    if (!telecharger(pret.nom, pret.json)) {
+    // Relié : le fichier est mis à l'abri dans la boîte d'envoi, qui le déposera — tout de
+    // suite, ou au retour du réseau. Il y entre AVANT que les coches ne passent « envoyées ».
+    if (S.liaison) {
+      mettreDansLaBoite(pret.nom, pret.json).catch(function (e) { signalerErreur(String(e.message || e)); });
+    } else if (!telecharger(pret.nom, pret.json)) {
       signalerErreur("Le téléchargement n'a pas démarré. Réessaie — rien n'est figé.");
       return;
     }
@@ -1933,8 +2065,14 @@
     enregistrerPris();
     S.dernierLotCourses = { nom: pret.nom, json: pret.json, nb: pret.nb };
     Store.ecrireMeta('courses_dernier_lot', S.dernierLotCourses).catch(function () {});
-    S.depot = { genre: 'courses', nom: pret.nom, nb: pret.nb };
     S.vueCourses = 'ephemere';
+    if (S.liaison) {
+      signalerSucces(pret.nb + (pret.nb === 1 ? ' coche part' : ' coches partent') + ' vers le PC.');
+      window.scrollTo(0, 0);
+      echanger();
+      return;
+    }
+    S.depot = { genre: 'courses', nom: pret.nom, nb: pret.nb };
     render();
   }
 
@@ -1964,6 +2102,7 @@
   // Range le texte là où l'écran courant l'attend. C'est le SEUL endroit qui connaît la
   // différence entre les deux champs.
   function rangerTexteRiche(champ, texte) {
+    brouillonBientot();
     if (champ.dataset.cible === 'texte') S.texte = texte;
     else S.fiche.description = texte;
   }
@@ -2227,8 +2366,8 @@
         .then(function () {
           S.edition = null;
           remiseAZero();
-          poserSucces('Note modifiée — elle est dans la File.');
-          return charger();
+          poserSucces('Note modifiée — ' + (S.liaison ? 'elle part vers le PC.' : 'elle est dans la File.'));
+          return charger().then(echanger);
         })
         .catch(function (e) { signalerErreur(String(e.message || e)); });
       return;
@@ -2247,9 +2386,9 @@
       })
       .then(function () {
         remiseAZero();
-        poserSucces('Note enregistrée — dans la File, prête à envoyer.');
+        poserSucces('Note enregistrée — ' + (S.liaison ? 'elle part vers le PC.' : 'dans la File, prête à envoyer.'));
         demanderNotification();
-        return charger();
+        return charger().then(echanger);
       })
       .catch(function (e) { signalerErreur(String(e.message || e)); });
   }
@@ -2291,8 +2430,8 @@
         .then(function () {
           S.edition = null;
           remiseAZero();
-          poserSucces(fait + (genre === 'idee' ? ' modifiée' : ' modifié') + ' — dans la File.');
-          return charger();
+          poserSucces(fait + (genre === 'idee' ? ' modifiée' : ' modifié') + (S.liaison ? ' — en route vers le PC.' : ' — dans la File.'));
+          return charger().then(echanger);
         })
         .catch(function (e) { signalerErreur(String(e.message || e)); });
       return;
@@ -2315,10 +2454,12 @@
         remiseAZero();
         poserSucces(
           fait + (genre === 'idee' ? ' enregistrée' : ' enregistré') +
-          ' — dans la File, prêt' + (genre === 'idee' ? 'e' : '') + ' à envoyer.',
+          (S.liaison
+            ? ' — en route vers le PC.'
+            : ' — dans la File, prêt' + (genre === 'idee' ? 'e' : '') + ' à envoyer.'),
         );
         demanderNotification();
-        return charger();
+        return charger().then(echanger);
       })
       .catch(function (e) { signalerErreur(String(e.message || e)); });
   }
@@ -2368,10 +2509,11 @@
     S.date = Core.dateISO();
     S.genre = 'note';
     S.fiche = Core.ficheVierge();
+    enregistrerBrouillon();
   }
 
   // Notification locale « X notes à envoyer » (avenant A8). Sans serveur — doctrine : le
-  // téléphone ne parle à personne —, elle ne peut PAS naître application fermée : elle se
+  // téléphone ne reçoit rien appli fermée —, elle ne peut PAS naître application fermée : elle se
   // pose et se met à jour quand l'application est OUVERTE, et une fois posée elle RESTE
   // dans la barre du téléphone jusqu'à ce que la file soit vidée. Silencieuse, une seule
   // (même `tag`), fermée d'elle-même à l'envoi.
@@ -2385,7 +2527,8 @@
           S.diagnosticNotif = 'service worker sans showNotification';
           return;
         }
-        var nb = nbEnAttente();
+        // Relié et sans souci, ce qui attend part dans la seconde : rien à rappeler.
+        var nb = S.liaison && !S.echange.echec ? 0 : nbEnAttente();
         if (nb === 0) {
           enregistrement.getNotifications({ tag: 'cockpit-notes-a-envoyer' }).then(function (posees) {
             posees.forEach(function (n) { n.close(); });
@@ -2510,11 +2653,24 @@
                 ' dans un fichier à déposer dans le dossier Google Drive. Une fois envoyées, elles ' +
                 'seront figées.',
           libelle: portee === 'tout' ? 'Tout renvoyer' : 'Envoyer',
-          action: envoyerMaintenant,
+          action: portee === 'tout' && S.liaison ? renvoyerParRelais : envoyerMaintenant,
         };
         render();
       })
       .catch(function (e) { signaler(String(e.message || e)); });
+  }
+
+  // « Tout renvoyer », relié : le lot part par le relais. Rien n'est marqué ici — les notes
+  // encore en attente partiront par leur propre chemin, et le PC ne prend rien deux fois.
+  function renvoyerParRelais() {
+    var pret = S.lotPret;
+    S.lotPret = null;
+    if (!pret) return;
+    S.dernierLot = { nom: pret.nom, json: pret.json, envoye_le: pret.envoye_le, nb: pret.nb };
+    Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
+    mettreDansLaBoite(pret.nom, pret.json)
+      .then(echangerMaintenant)
+      .catch(function (e) { signalerErreur(String(e.message || e)); });
   }
 
   // Le geste : télécharger d'abord, marquer ensuite. **On ne marque JAMAIS une note comme
@@ -2551,6 +2707,7 @@
       var actuel = resultat.genre === 'projets' ? S.projetsGenereLe : S.backlogsGenereLe;
 
       var appliquer = function () {
+        oublierEmpreinte(resultat.genre);
         Store.enregistrerReferentiel(resultat.genre, texte)
           .then(charger)
           .then(function () {
@@ -2590,6 +2747,333 @@
     lecteur.readAsText(fichier);
   }
 
+  // ---- Les échanges automatiques avec le PC (23-12-2026) -----------------------
+  //
+  // Le téléphone parle à UN relais : un petit script privé, qui ne fait
+  // que déposer et rendre les mêmes fichiers qu'avant, dans le même dossier Drive.
+  //
+  // À ne pas défaire :
+  //  - une note n'est marquée envoyée qu'APRÈS le « ok » du relais ;
+  //  - rien ne se redessine pendant une frappe, sous un calque ou sous un doigt : ce qui
+  //    arrive attend dans `S.recu` (le reste de l'écran perdrait le curseur ou le clic) ;
+  //  - un échec ne montre jamais de fenêtre : il se lit dans l'en-tête et dans la File.
+
+  // Mesuré le 23-12-2026 : Drive met 10 à 20 s à monter un fichier du PC, un passage à vide
+  // 1,5 s. Plus court ne ferait que répéter la question.
+  var INTERVALLE = 15000;
+  var DELAI_MAX = 45000;
+  var FICHIERS_PC = { projets: 'projets.json', backlogs: 'backlogs.json', courses: Core.NOM_FICHIER_PC };
+  // Refus qui ne passeront jamais, même en réessayant.
+  var REFUS_DEFINITIFS = ['nom refusé', 'format refusé', 'taille refusée', 'contenu illisible'];
+
+  function erreurRelais(message, sorte) {
+    var e = new Error(message);
+    e.refus = sorte === 'refus';
+    e.definitif = sorte === 'definitif';
+    return e;
+  }
+
+  function appelRelais(liaison, corps) {
+    var arret = new AbortController();
+    var minuterie = setTimeout(function () { arret.abort(); }, DELAI_MAX);
+    var envoi = { cle: liaison.cle };
+    Object.keys(corps).forEach(function (k) { envoi[k] = corps[k]; });
+    return fetch(liaison.url, {
+      method: 'POST',
+      // `text/plain` : pas de pré-requête, que les applications Web Google refusent.
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(envoi),
+      redirect: 'follow',
+      cache: 'no-store',
+      signal: arret.signal,
+    })
+      .then(function (r) { return r.text(); })
+      .catch(function () { throw erreurRelais('Pas de réseau, ou relais injoignable.'); })
+      .then(function (texte) {
+        clearTimeout(minuterie);
+        var rep = null;
+        try { rep = JSON.parse(texte); } catch (e) { rep = null; }
+        if (rep && rep.ok === true) return rep;
+        var motif = (rep && rep.erreur) || 'réponse inattendue';
+        if (motif === 'refusé') throw erreurRelais('Le relais refuse ce code de liaison.', 'refus');
+        throw erreurRelais('Le relais a répondu : ' + motif + '.',
+          REFUS_DEFINITIFS.indexOf(motif) !== -1 ? 'definitif' : '');
+      }, function (e) {
+        clearTimeout(minuterie);
+        throw e;
+      });
+  }
+
+  function noterEchange(erreur) {
+    if (erreur) {
+      S.echange = { ok_le: S.echange.ok_le, echec: erreur.message, refus: !!erreur.refus };
+    } else {
+      S.echange = { ok_le: Core.horodatage() };
+    }
+    Store.ecrireMeta('echange', S.echange).catch(function () {});
+  }
+
+  // Un seul échange à la fois ; une demande arrivée pendant ce temps en prévoit un autre.
+  var echangeEnCours = null;
+  var encoreUn = false;
+
+  function echanger() {
+    if (!S.liaison || !S.pret) return Promise.resolve(false);
+    if (echangeEnCours) {
+      encoreUn = true;
+      return echangeEnCours;
+    }
+    encoreUn = false;
+    echangeEnCours = viderBoite()
+      .then(envoyerNotes)
+      .then(recevoir)
+      .then(function () {
+        noterEchange(null);
+        return true;
+      })
+      .catch(function (e) {
+        noterEchange(e);
+        return false;
+      })
+      .then(function (reussi) {
+        echangeEnCours = null;
+        poserRecu();
+        rafraichirEtat();
+        mettreAJourNotificationEnvoi();
+        if (encoreUn && reussi) setTimeout(echanger, 0);
+        return reussi;
+      });
+    return echangeEnCours;
+  }
+
+  // Les fichiers en attente de dépôt, dans l'ordre. Un fichier que le relais refusera
+  // toujours est retiré : il bloquerait tout ce qui le suit. Il reste dans « Dernier fichier ».
+  function viderBoite() {
+    if (S.boite.length === 0) return Promise.resolve();
+    var suivant = S.boite[0];
+    var souci = null;
+    return appelRelais(S.liaison, { action: 'deposer', nom: suivant.nom, contenu: suivant.json })
+      .catch(function (e) {
+        if (!e.definitif) throw e;
+        souci = e;
+      })
+      .then(function () {
+        S.boite = S.boite.filter(function (f) { return f.nom !== suivant.nom; });
+        return Store.ecrireMeta('boite_envoi', S.boite);
+      })
+      .then(function () {
+        if (souci) throw souci;
+        return viderBoite();
+      });
+  }
+
+  function mettreDansLaBoite(nom, json) {
+    S.boite.push({ nom: nom, json: json });
+    return Store.ecrireMeta('boite_envoi', S.boite);
+  }
+
+  // ⚠️ La note ouverte en modification ne part pas : elle partirait avec son ancien texte,
+  // puis se figerait, et la correction en cours n'aurait plus où aller.
+  function envoyerNotes() {
+    return Store.enAttente().then(function (notes) {
+      notes = notes.filter(function (n) { return n.uuid !== S.edition; });
+      if (notes.length === 0) return null;
+      var maintenant = new Date();
+      var quand = Core.horodatage(maintenant);
+      var lotUuid = Core.uuid();
+      var nom = Core.lotFilename(lotUuid, maintenant);
+      var json = Core.lotJson(Core.buildLot(notes, lotUuid, quand));
+      var uuids = notes.map(function (n) { return n.uuid; });
+      uuids.forEach(function (u) { S.enVol[u] = true; });
+      return appelRelais(S.liaison, { action: 'deposer', nom: nom, contenu: json })
+        .then(function () { return Store.marquerEnvoyees(uuids, lotUuid, quand); })
+        .then(function () {
+          S.dernierLot = { nom: nom, json: json, envoye_le: quand, nb: uuids.length };
+          Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
+          return Store.listerNotes();
+        })
+        .then(function (toutes) {
+          S.notes = toutes;
+          S.enVol = {};
+        }, function (e) {
+          S.enVol = {};
+          throw e;
+        });
+    });
+  }
+
+  function recevoir() {
+    var demande = {};
+    Object.keys(FICHIERS_PC).forEach(function (genre) {
+      demande[FICHIERS_PC[genre]] =
+        (S.recu[genre] ? S.recu[genre].empreinte : S.empreintes[genre]) || '';
+    });
+    return appelRelais(S.liaison, { action: 'lire', fichiers: demande }).then(function (rep) {
+      var illisible = null;
+      Object.keys(FICHIERS_PC).forEach(function (genre) {
+        var f = (rep.fichiers || {})[FICHIERS_PC[genre]];
+        if (!f || f.etat !== 'nouveau') return;
+        var lu = genre === 'courses' ? Core.parseCourses(f.contenu) : Core.parseReferentiel(f.contenu);
+        if (!lu.ok) illisible = lu.erreur;
+        else S.recu[genre] = { texte: f.contenu, empreinte: f.empreinte };
+      });
+      if (illisible) throw erreurRelais(illisible);
+    });
+  }
+
+  // Un fichier choisi à la main prend la place : le relais redira le sien au prochain échange.
+  function oublierEmpreinte(genre) {
+    S.empreintes[genre] = '';
+    delete S.recu[genre];
+    Store.ecrireMeta('empreintes', S.empreintes).catch(function () {});
+  }
+
+  // Est-on en train de faire quelque chose qu'un redessin casserait ?
+  var dernierGeste = 0;
+  function ecranOccupe() {
+    if (S.confirmation || S.depot || S.calendrier || S.ticket || S.idee || S.selection) return true;
+    if (Date.now() - dernierGeste < 1200) return true;
+    var a = document.activeElement;
+    return !!(a && racine().contains(a) &&
+      (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)));
+  }
+
+  // Pose ce qui est arrivé, dès que l'écran est libre.
+  var minuteurRecu = null;
+  function poserRecu() {
+    var genres = Object.keys(S.recu);
+    if (genres.length === 0) return;
+    if (ecranOccupe()) {
+      if (!minuteurRecu) {
+        minuteurRecu = setTimeout(function () {
+          minuteurRecu = null;
+          poserRecu();
+        }, 1500);
+      }
+      return;
+    }
+    var recu = S.recu;
+    S.recu = {};
+    genres
+      .reduce(function (suite, genre) {
+        return suite
+          .then(function () {
+            return genre === 'courses'
+              ? poserCourses(recu[genre].texte, Core.parseCourses(recu[genre].texte))
+              : Store.enregistrerReferentiel(genre, recu[genre].texte);
+          })
+          .then(function () { S.empreintes[genre] = recu[genre].empreinte; });
+      }, Promise.resolve())
+      .then(function () { return Store.ecrireMeta('empreintes', S.empreintes); })
+      .then(charger)
+      .catch(function (e) { noterEchange(e); rafraichirEtat(); });
+  }
+
+  // L'en-tête se remplace seul : il ne porte ni champ ni bouton, même en pleine frappe.
+  function rafraichirEtat() {
+    var ancien = racine().querySelector('.entete');
+    if (ancien) ancien.outerHTML = entete();
+    if (S.ecran === 'file' && !ecranOccupe()) render();
+  }
+
+  // Le geste « Échanger maintenant » : le seul qui réponde par un message.
+  function echangerMaintenant() {
+    S.echangeManuel = true;
+    render();
+    (echangeEnCours || Promise.resolve())
+      .then(echanger)
+      .then(function (reussi) {
+        S.echangeManuel = false;
+        if (reussi) signalerSucces('À jour avec le PC.');
+        else signalerErreur(S.echange.echec || 'Échange impossible.');
+      });
+  }
+
+  function relier() {
+    var lu = Core.parseCodeLiaison(S.codeSaisi);
+    if (!lu.ok) {
+      signalerErreur(lu.erreur);
+      return;
+    }
+    var liaison = { url: lu.url, cle: lu.cle };
+    S.echangeManuel = true;
+    render();
+    appelRelais(liaison, { action: 'lire', fichiers: {} })
+      .then(function () { return Store.ecrireMeta('liaison', liaison); })
+      .then(function () {
+        S.liaison = liaison;
+        S.codeSaisi = '';
+        S.echange = {};
+        S.ecran = 'file';
+        Store.demanderPersistance();
+        echangerMaintenant();
+      })
+      .catch(function (e) {
+        S.echangeManuel = false;
+        signalerErreur(String(e.message || e));
+      });
+  }
+
+  function oublierLiaison() {
+    Store.ecrireMeta('liaison', null)
+      .then(function () {
+        S.liaison = null;
+        S.ecran = 'file';
+        signaler('Liaison oubliée : les échanges se font à nouveau par fichier.');
+      })
+      .catch(function (e) { signalerErreur(String(e.message || e)); });
+  }
+
+  // ---- Le brouillon : rien de tapé ne se perd (23-12-2026) ---------------------
+  //
+  // Ce qui est en cours d'écriture est recopié dans le stockage au fil de la frappe, et
+  // remis à l'ouverture. `null` quand il n'y a rien : c'est ce qui l'efface.
+  var brouillonEcrit = 'null';
+  var minuteurBrouillon = null;
+
+  function enregistrerBrouillon() {
+    if (minuteurBrouillon) {
+      clearTimeout(minuteurBrouillon);
+      minuteurBrouillon = null;
+    }
+    if (!S.pret) return;
+    var f = S.fiche;
+    var rempli = S.edition !== null || !Core.noteVide(S.texte) ||
+      String(f.titre || '').trim() !== '' || String(f.description || '').trim() !== '' ||
+      Core.liensPropres(f.liens).length > 0;
+    var brouillon = rempli
+      ? { genre: S.genre, texte: S.texte, fiche: f, cible: S.cible, cibleNom: S.cibleNom, date: S.date, edition: S.edition }
+      : null;
+    var json = JSON.stringify(brouillon);
+    if (json === brouillonEcrit) return;
+    brouillonEcrit = json;
+    // Recopié par le JSON : ce qui s'écrit est l'état de cet instant, pas celui d'après.
+    Store.ecrireMeta('brouillon', JSON.parse(json)).catch(function () { brouillonEcrit = ''; });
+  }
+
+  function brouillonBientot() {
+    if (minuteurBrouillon) clearTimeout(minuteurBrouillon);
+    minuteurBrouillon = setTimeout(enregistrerBrouillon, 300);
+  }
+
+  function remettreBrouillon() {
+    return Store.lireMeta('brouillon', null).then(function (b) {
+      if (!b || saisieEnCours()) return;
+      brouillonEcrit = JSON.stringify(b);
+      S.genre = b.genre;
+      S.texte = b.texte || '';
+      var fiche = Core.ficheVierge();
+      Object.keys(b.fiche || {}).forEach(function (k) { fiche[k] = b.fiche[k]; });
+      S.fiche = fiche;
+      S.date = b.date || S.date;
+      S.cible = b.cible;
+      S.cibleNom = b.cibleNom || '';
+      // Une note partie entre-temps ne se modifie plus : son texte redevient une note neuve.
+      S.edition = S.notes.some(function (n) { return n.uuid === b.edition && !n.envoyee; }) ? b.edition : null;
+      render();
+    });
+  }
+
   // ---- Chargement de l'état ---------------------------------------------------
 
   function charger() {
@@ -2606,8 +3090,19 @@
       Store.lireMeta('courses_envoyees', {}),
       Store.lireMeta('courses_liste_tel', null),
       Store.lireMeta('courses_remise', null),
+      Store.lireMeta('liaison', null),
+      Store.lireMeta('echange', {}),
+      Store.lireMeta('empreintes', {}),
+      Store.lireMeta('boite_envoi', []),
     ]).then(function (r) {
       S.notes = r[0];
+      // Relus une seule fois, à l'ouverture : ensuite, c'est l'état en mémoire qui est juste.
+      if (!S.pret) {
+        S.liaison = r[12];
+        S.echange = r[13] || {};
+        S.empreintes = r[14] || {};
+        S.boite = r[15] || [];
+      }
       if (r[3]) S.dernierLot = r[3];
       var projets = r[1] ? Core.parseReferentiel(r[1]) : null;
       if (projets && projets.ok) {
@@ -2664,7 +3159,8 @@
         S.cibleNom = '';
       }
       // Un genre devenu impossible (référentiel rechargé) retombe sur la note libre.
-      assainirGenre();
+      // Jamais sous une fiche déjà remplie : elle disparaîtrait de l'écran toute seule.
+      if (!saisieEnCours()) assainirGenre();
       render();
       // La notification « X à envoyer » suit l'état réel de la file (avenant A8).
       mettreAJourNotificationEnvoi();
@@ -2794,6 +3290,10 @@
         signalerErreur('Cette note a été envoyée : elle est figée.');
         return;
       }
+      if (S.enVol[note.uuid]) {
+        signaler('Cette note est en train de partir vers le PC.');
+        return;
+      }
       // Ouvrir une note en édition ÉCRASE ce qui est en cours de saisie. C'était le seul
       // geste de l'application qui détruisait du travail sans un mot — et les notes typées
       // l'ont aggravé : on perdait une ligne, on perdrait maintenant un formulaire entier.
@@ -2817,6 +3317,10 @@
         texte: "Elle n'a pas encore été envoyée : elle disparaîtra définitivement du téléphone.",
         libelle: 'Supprimer',
         action: function () {
+          if (S.enVol[uuid]) {
+            signaler('Trop tard : cette note est en train de partir vers le PC.');
+            return;
+          }
           Store.supprimerNote(uuid)
             .then(charger)
             .then(function () { signalerSucces('Note supprimée.'); })
@@ -2883,6 +3387,15 @@
       var idLot = Core.uuid();
       var nomLot = Core.lotFilename(idLot, quand);
       var jsonLot = Core.lotJson(Core.buildLot(choisies, idLot, Core.horodatage(quand)));
+      if (S.liaison) {
+        S.dernierLot = { nom: nomLot, json: jsonLot, envoye_le: Core.horodatage(quand), nb: choisies.length };
+        Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
+        S.selection = null;
+        mettreDansLaBoite(nomLot, jsonLot)
+          .then(echangerMaintenant)
+          .catch(function (e) { signalerErreur(String(e.message || e)); });
+        return;
+      }
       if (!telecharger(nomLot, jsonLot)) {
         signalerErreur("Le téléchargement n'a pas démarré. Réessaie.");
         return;
@@ -2900,6 +3413,24 @@
       mettreAJourNotificationEnvoi();
       setTimeout(render, 400);
       signaler('Notification reposée — regarde la barre du téléphone.');
+    } else if (action === 'echanger') {
+      echangerMaintenant();
+    } else if (action === 'liaison-ouvrir') {
+      S.ecran = 'liaison';
+      render();
+      window.scrollTo(0, 0);
+    } else if (action === 'liaison-relier') {
+      relier();
+    } else if (action === 'liaison-oublier') {
+      S.confirmation = {
+        titre: 'Oublier la liaison ?',
+        texte: 'Les échanges ne seront plus automatiques : il faudra passer par des fichiers, ou ' +
+          'recoller un code de liaison.' +
+          (S.boite.length > 0 ? ' Un envoi attend encore : il ne partira qu\'une fois le téléphone relié.' : ''),
+        libelle: 'Oublier',
+        action: oublierLiaison,
+      };
+      render();
     } else if (action === 'importer-ref') {
       document.getElementById('fichier-ref').click();
     } else if (action === 'confirmer') {
@@ -3158,7 +3689,32 @@
       if (colle === '') return;
       gesteRiche(function (c) { return Core.insererRiche(c.lignes, c.debut, c.fin, colle); });
     });
-    racine().addEventListener('click', surClic);
+    racine().addEventListener('click', function (e) {
+      surClic(e);
+      // Projet, colonne, date, genre : un appui change aussi ce qui est en cours d'écriture.
+      enregistrerBrouillon();
+    });
+    // Un doigt posé, un défilement, une touche : l'écran est occupé pour un instant.
+    ['pointerdown', 'pointerup', 'scroll', 'keydown', 'input'].forEach(function (geste) {
+      document.addEventListener(geste, function () { dernierGeste = Date.now(); }, { capture: true, passive: true });
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') {
+        echanger();
+      } else {
+        // L'application passe derrière : le téléphone peut la fermer sans prévenir.
+        lireSaisie();
+        enregistrerBrouillon();
+      }
+    });
+    window.addEventListener('pagehide', function () {
+      lireSaisie();
+      enregistrerBrouillon();
+    });
+    window.addEventListener('online', echanger);
+    setInterval(function () {
+      if (document.visibilityState === 'visible') echanger();
+    }, INTERVALLE);
     // Cases et listes déroulantes des Courses : `change`, et re-rendu — ce sont des
     // filtres, pas une frappe, il n'y a pas de curseur à préserver.
     racine().addEventListener('change', function (e) {
@@ -3199,6 +3755,11 @@
       }
       S.message = null;
       if (S.succes) S.succes = null;
+      if (champ.id === 'liaison-code') {
+        S.codeSaisi = champ.value;
+        return;
+      }
+      brouillonBientot();
       // Champ riche (fiche ou saisie libre) : le DOM vient d'être modifié par la frappe,
       // on le relit. Aucun repeint ici — ce serait perdre le curseur à chaque touche.
       if (champ.classList && champ.classList.contains('champ-riche-js')) {
@@ -3257,9 +3818,15 @@
       e.target.value = '';
     });
     render();
-    charger().catch(function (e) {
-      signalerErreur('Stockage local indisponible : ' + String(e.message || e));
-    });
+    charger()
+      .then(remettreBrouillon)
+      .then(function () {
+        S.pret = true;
+        echanger();
+      })
+      .catch(function (e) {
+        signalerErreur('Stockage local indisponible : ' + String(e.message || e));
+      });
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').then(lireVersion).catch(function () {});
       // Le cache n'existe pas encore au moment où `register` résout : on relit un peu

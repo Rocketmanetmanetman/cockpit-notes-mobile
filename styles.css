@@ -1445,6 +1445,8 @@ code {
 
 .courses-bascule .bouton {
   flex: 1 1 0;
+  /* La marge des boutons empilés ne vaut pas ici : elle décalait le second de 12 px. */
+  margin-top: 0;
 }
 
 .courses-filtres-tel {

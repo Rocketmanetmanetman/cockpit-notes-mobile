@@ -1,12 +1,20 @@
 # `mobile/` — l'application de notes du téléphone
 
 PWA de saisie de notes rattachées aux projets du Cockpit. Elle vit **dans ce dépôt** et se
-publie par **GitHub Pages**. Elle ne parle à personne : aucun réseau, aucune API, aucun
-compte. Le pont avec le PC est **un dossier**, pas un protocole.
+publie par **GitHub Pages**. Le pont avec le PC est **un dossier** Google Drive. L'application
+ne parle qu'à **un relais privé**, un petit script qui lit et dépose des fichiers dans ce seul
+dossier, et seulement après avoir collé un code de liaison sur le téléphone. Sans liaison,
+aucun réseau : tout passe par des fichiers. ⚠️ Ni l'adresse du relais, ni sa clé, ni un code
+de liaison ne s'écrivent jamais ici : ces fichiers sont publics.
 
 ---
 
-## Comment ça marche, en trois lignes
+## Avec la liaison
+
+Notes et courses partent dès qu'elles sont enregistrées (ou au retour du réseau) ; projets,
+backlogs et courses du PC arrivent tout seuls tant que l'application est ouverte.
+
+## Sans liaison, ou si le relais tombe
 
 1. Tu écris des notes sur le téléphone, hors-ligne. Chacune porte un UUID et se range dans
    une file locale (IndexedDB).

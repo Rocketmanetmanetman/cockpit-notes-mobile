@@ -988,6 +988,44 @@
         egal(relu.version, 3);
       });
 
+      // ---- La liaison avec le PC (23-12-2026) ----
+
+      // Fabriqué ici, jamais recopié d'un vrai : ce fichier est public.
+      function codeFactice(url, cle, prefixe) {
+        return (prefixe || Core.PREFIXE_LIAISON) +
+          btoa(JSON.stringify({ url: url, cle: cle })).replace(/\+/g, '-').replace(/\//g, '_');
+      }
+      var URL_FACTICE = 'https://script.google.com/macros/s/ESSAI/exec';
+      var CLE_FACTICE = new Array(65).join('0');
+
+      test('un code de liaison se lit, même coupé par des retours à la ligne', function () {
+        var code = codeFactice(URL_FACTICE, CLE_FACTICE);
+        var lu = Core.parseCodeLiaison('  ' + code.slice(0, 30) + '\n' + code.slice(30) + ' ');
+        egal(lu.ok, true);
+        egal(lu.url, URL_FACTICE);
+        egal(lu.cle, CLE_FACTICE);
+      });
+
+      test('un code d\'une autre appli, abîmé ou qui mène ailleurs est refusé', function () {
+        egal(Core.parseCodeLiaison(codeFactice(URL_FACTICE, CLE_FACTICE, 'RELAIS-BUDGET-1:')).ok, false);
+        egal(Core.parseCodeLiaison(codeFactice(URL_FACTICE, CLE_FACTICE).slice(0, 60)).ok, false);
+        egal(Core.parseCodeLiaison(codeFactice('https://exemple.fr/exec', CLE_FACTICE)).ok, false);
+        egal(Core.parseCodeLiaison(codeFactice(URL_FACTICE + '?a=1', CLE_FACTICE)).ok, false);
+        egal(Core.parseCodeLiaison(codeFactice(URL_FACTICE, 'courte')).ok, false);
+        egal(Core.parseCodeLiaison('').ok, false);
+        egal(Core.parseCodeLiaison(null).ok, false);
+      });
+
+      test('la liste du téléphone ne cède qu\'à un PC qui a lu son envoi', function () {
+        var liste = { genere_le: '2026-12-23 10:00:00', lot: 'aaa' };
+        egal(Core.listeTelRemplacee(liste, '2026-12-23 11:00:00', ['bbb']), false);
+        egal(Core.listeTelRemplacee(liste, '2026-12-23 09:00:00', ['bbb', 'aaa']), true);
+        egal(Core.listeTelRemplacee(null, '2026-12-23 11:00:00', []), false);
+        // Une liste d'avant cette version ne connaît pas son envoi : l'ancienne règle.
+        egal(Core.listeTelRemplacee({ genere_le: '2026-12-23 10:00:00' }, '2026-12-23 11:00:00', []), true);
+        egal(Core.listeTelRemplacee({ genere_le: '2026-12-23 10:00:00' }, '2026-12-23 09:00:00', []), false);
+      });
+
       // ---- Bilan ----
 
       var echecs = resultats.filter(function (r) { return !r.ok; });
