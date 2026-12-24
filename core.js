@@ -1548,14 +1548,33 @@
     return copierMarque(voisin);
   }
 
-  /** Insertion de texte ordinaire (collage). Les sauts deviennent des lignes ordinaires. */
+  /** Une puce écrite à la main ou venue d'ailleurs : un tiret, une étoile ou un point, puis du texte. */
+  var PUCE_COLLEE = /^(\s*)[-–*•◦▪·]\s+(?=\S)/;
+
+  /**
+   * Un texte à coller, ligne par ligne : son niveau de puce (-1 sans puce) et ce qui la suit. Le niveau
+   * vient du retrait comparé aux puces d'au-dessus : deux espaces, quatre ou une tabulation font un cran.
+   */
+  function lireCollageRiche(texte) {
+    var retraits = [];
+    return String(texte).replace(/\r\n?/g, '\n').split('\n').map(function (ligne) {
+      var puce = PUCE_COLLEE.exec(ligne);
+      if (!puce) return { niveau: -1, plat: ligne };
+      var retrait = puce[1].replace(/\t/g, '    ').length;
+      while (retraits.length && retraits[retraits.length - 1] >= retrait) retraits.pop();
+      retraits.push(retrait);
+      return { niveau: retraits.length - 1, plat: ligne.slice(puce[0].length) };
+    });
+  }
+
+  /** Collage : une ligne qui commence par un tiret garde sa puce, les autres sont ordinaires. */
   function insererRiche(lignes, debut, fin, texte) {
     var base = retirerPlageRiche(lignes, debut, fin);
     var point = base.point;
     var cible = base.lignes[point.ligne];
     if (cible.type === 'trait') return { lignes: base.lignes, debut: point, fin: point };
     var marque = marqueHeriteeRiche(cible, point.plat);
-    var bouts = String(texte).replace(/\r\n?/g, '\n').split('\n');
+    var bouts = lireCollageRiche(texte);
     var teteP = cible.plat.slice(0, point.plat);
     var teteM = cible.marques.slice(0, point.plat);
     var queueP = cible.plat.slice(point.plat);
@@ -1565,33 +1584,50 @@
       for (var i = 0; i < mot.length; i++) sortie.push(copierMarque(marque));
       return sortie;
     }
-    if (bouts.length === 1) {
-      base.lignes[point.ligne] = {
-        type: 'texte',
-        niveau: cible.niveau,
-        plat: teteP + bouts[0] + queueP,
-        marques: teteM.concat(marquesDe(bouts[0]), queueM),
-      };
-      var arrivee = { ligne: point.ligne, plat: teteP.length + bouts[0].length };
-      return { lignes: base.lignes, debut: arrivee, fin: arrivee };
+    // Au milieu d'une phrase, un tiret seul est un tiret ; une liste entière, elle, commence à la ligne.
+    if (teteP !== '' && bouts[0].niveau !== -1) {
+      if (bouts.length > 1) bouts.unshift({ niveau: -1, plat: '' });
+      else bouts[0] = { niveau: -1, plat: String(texte) };
     }
     var neuves = bouts.map(function (bout, rang) {
       var dernier = rang === bouts.length - 1;
       return {
         type: 'texte',
-        // La première ligne garde sa puce ; les suivantes naissent ordinaires — un texte
-        // collé ne s'invente pas une liste.
-        niveau: rang === 0 ? cible.niveau : -1,
-        plat: (rang === 0 ? teteP : '') + bout + (dernier ? queueP : ''),
-        marques: (rang === 0 ? teteM : []).concat(marquesDe(bout), dernier ? queueM : []),
+        // La première ligne garde la puce où l'on colle ; une ligne sans tiret ne s'en invente pas une.
+        niveau: bout.niveau !== -1
+          ? Math.min(Math.max(0, cible.niveau) + bout.niveau, NIVEAUX_RICHES - 1)
+          : rang === 0 ? cible.niveau : -1,
+        plat: (rang === 0 ? teteP : '') + bout.plat + (dernier ? queueP : ''),
+        marques: (rang === 0 ? teteM : []).concat(marquesDe(bout.plat), dernier ? queueM : []),
       };
     });
     var suite = base.lignes.slice(0, point.ligne).concat(neuves, base.lignes.slice(point.ligne + 1));
     var arriveeM = {
       ligne: point.ligne + bouts.length - 1,
-      plat: bouts[bouts.length - 1].length,
+      plat: (bouts.length === 1 ? teteP.length : 0) + bouts[bouts.length - 1].plat.length,
     };
     return { lignes: suite, debut: arriveeM, fin: arriveeM };
+  }
+
+  /** Le même texte, ses tirets de liste devenus des puces. */
+  function pucerRiche(texte) {
+    var debut = { ligne: 0, plat: 0 };
+    return ecrireModeleRiche(insererRiche([ligneVideRiche(-1)], debut, debut, texte).lignes);
+  }
+
+  /**
+   * « - » puis une espace en tête d'une ligne ordinaire : la ligne devient une puce. À demander juste
+   * après une INSERTION, jamais après un effacement. `null` = rien à faire. (`\s` : en bout de ligne, le
+   * navigateur écrit une espace insécable.)
+   */
+  function puceTapeeRiche(lignes, debut, fin) {
+    var ligne = lignes[debut.ligne];
+    if (!memePositionRiche(debut, fin) || debut.plat !== 2) return null;
+    if (ligne.type === 'trait' || ligne.niveau !== -1 || !/^-\s/.test(ligne.plat)) return null;
+    var base = copierLignesRiches(lignes);
+    base[debut.ligne] = { type: 'texte', niveau: 0, plat: ligne.plat.slice(2), marques: ligne.marques.slice(2) };
+    var arrivee = { ligne: debut.ligne, plat: 0 };
+    return { lignes: base, debut: arrivee, fin: arrivee };
   }
 
   /**
@@ -2278,6 +2314,8 @@
     bornerRiche: bornerRiche,
     ordonnerRiche: ordonnerRiche,
     insererRiche: insererRiche,
+    puceTapeeRiche: puceTapeeRiche,
+    pucerRiche: pucerRiche,
     entreeRiche: entreeRiche,
     decalerRiche: decalerRiche,
     basculerPuceRiche: basculerPuceRiche,

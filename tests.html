@@ -1073,6 +1073,38 @@
         egal(jouer('', function (l) { return Core.insererRiche(l, P(0, 0), P(0, 0), '2 ** 3'); }), '2 ** 3');
       });
 
+      test('Collage : un texte à tirets garde ses puces, au bon niveau', function () {
+        function coller(texte, colle, l, p) {
+          return jouer(texte, function (m) { return Core.insererRiche(m, P(l || 0, p || 0), P(l || 0, p || 0), colle); });
+        }
+        egal(coller('', 'Courses\n- pain\n- lait\n\nfin'), 'Courses\n• pain\n• lait\n\nfin');
+        ['  ', '    ', '\t'].forEach(function (r) {
+          egal(coller('', '- a\n' + r + '- b\n' + r + r + '- c\n- d'), '• a\n  ◦ b\n    ▪ c\n• d');
+        });
+        egal(coller('', '    - a\n    - b'), '• a\n• b');
+        egal(coller('', '* a\n•\tb\n– c\n  ◦ d\n·\u00a0e'), '• a\n• b\n• c\n  ◦ d\n• e');
+        egal(coller('  ◦ ', '- a\n  - b'), '  ◦ a\n    ▪ b');
+        egal(coller('Il faut :', '- a\n- b', 0, 9), 'Il faut :\n• a\n• b');
+        egal(coller('10 ', '- 3', 0, 3), '10 - 3');
+        ['-pain', '-5', '--------', '**gras**', '- ', '-'].forEach(function (t) { egal(coller('', t), t); });
+        egal(coller('          ▪ ', '- a\n  - b'), '          ▪ a\n          ▪ b');
+        var e = Core.insererRiche(Core.lireModeleRiche('fin'), P(0, 0), P(0, 0), '- a\n- bc');
+        egal([Core.ecrireModeleRiche(e.lignes), e.debut], ['• a\n• bcfin', P(1, 2)]);
+        egal(Core.pucerRiche('a\n- b'), 'a\n• b');
+      });
+
+      test('« - » puis une espace en tête de ligne fait une puce, et nulle part ailleurs', function () {
+        function tiret(texte, l, p) {
+          return jouer(texte, function (m) { return Core.puceTapeeRiche(m, P(l || 0, p || 2), P(l || 0, p || 2)); });
+        }
+        egal([tiret('- '), tiret('-\u00a0')], ['• ', '• ']);
+        egal(tiret('- un **mot**'), '• un **mot**');
+        egal(tiret('- a\n- b', 1), '- a\n• b');
+        egal(Core.puceTapeeRiche(Core.lireModeleRiche('- a'), P(0, 2), P(0, 2)).debut, P(0, 0));
+        egal([tiret('- ab', 0, 3), tiret('a- b'), tiret('• - b')], [null, null, null]);
+        egal(Core.puceTapeeRiche(Core.lireModeleRiche('- ab'), P(0, 2), P(0, 4)), null);
+      });
+
       test('styleActifRiche : vrai sur une sélection toute grasse, faux si partielle', function () {
         egal(Core.styleActifRiche(Core.lireModeleRiche('**ab**'), P(0, 1), P(0, 1), 'gras'), true);
         egal(Core.styleActifRiche(Core.lireModeleRiche('**a**b'), P(0, 0), P(0, 2), 'gras'), false);

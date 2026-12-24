@@ -2706,18 +2706,24 @@
     return { lignes: lu.lignes, debut: bornes[0], fin: bornes[1] };
   }
 
-  // Un geste d'outil : on lit, on transforme, on repeint, on met l'état à jour.
+  // Un geste d'outil : on lit, on transforme, on repeint, on met l'état à jour. Dit s'il a eu lieu.
   function gesteRiche(transformer) {
     var courant = etatRiche();
-    if (!courant) return;
+    if (!courant) return false;
     var suite = transformer(courant);
-    if (!suite) return;
+    if (!suite) return false;
     rangerTexteRiche(champRiche(), Core.ecrireModeleRiche(suite.lignes));
     peindreRiche(
       suite.lignes,
       Core.bornerRiche(suite.lignes, suite.debut),
       Core.bornerRiche(suite.lignes, suite.fin)
     );
+    return true;
+  }
+
+  // « - » puis une espace fait une puce.
+  function puceAuTiret() {
+    return gesteRiche(function (c) { return Core.puceTapeeRiche(c.lignes, c.debut, c.fin); });
   }
 
   function outilRicheAgir(cle) {
@@ -5024,6 +5030,10 @@
         }
       }
     });
+    // Un clavier qui compose tout ce qu'il écrit : repeindre pendant qu'il compose le perdrait.
+    racine().addEventListener('compositionend', function (e) {
+      if (e.target === champRiche()) puceAuTiret();
+    });
     // Toujours en texte brut : un collage riche apporterait des balises qu'on ne saurait
     // pas réécrire, et des couleurs qui ne sont pas celles de l'application.
     racine().addEventListener('paste', function (e) {
@@ -5136,6 +5146,7 @@
         var saisi = Core.separerIdee(champ.value);
         var page = Core.separerIdee(S.texte).page;
         var coupe = champ.value.indexOf('\n') !== -1;
+        if (coupe) saisi.page = Core.pucerRiche(saisi.page);
         S.texte = Core.joindreIdee(saisi.titre, saisi.page.trim() ? saisi.page + (page ? '\n' + page : '') : page);
         garderBientot();
         // Un texte de plusieurs lignes collé ici : la première est le titre, le reste va à la page.
@@ -5163,8 +5174,9 @@
         return;
       }
       // Champ riche (fiche ou note) : le DOM vient d'être modifié par la frappe,
-      // on le relit. Aucun repeint ici — ce serait perdre le curseur à chaque touche.
+      // on le relit. Aucun repeint ici — ce serait perdre le curseur à chaque touche — sauf pour une puce.
       if (champ.classList && champ.classList.contains('champ-riche-js')) {
+        if (/^insert/.test(e.inputType) && !e.isComposing && puceAuTiret()) return;
         var lu = Core.ecrireModeleRiche(lireRiche(champ, null).lignes);
         rangerTexteRiche(champ, lu);
         champ.classList.toggle('saisie-riche-vide', lu === '');
