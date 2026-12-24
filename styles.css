@@ -1006,6 +1006,12 @@ code {
   border-left: 5px solid #9e2f2a;
 }
 
+/* Le ticket qu'on vient de créer, retrouvé dans sa liste. */
+.carte-tache-neuve {
+  border-color: var(--sauge);
+  box-shadow: 0 0 0 3px var(--sauge);
+}
+
 /* Toute la bande de gauche se touche, le rond n'en est que le dessin. */
 .tache-rond {
   flex: none;

@@ -1199,7 +1199,8 @@
     var liens = (t.liens || []).length;
     return (
       '<article class="carte-tache' + (t.prioritaire && !fait && !jete ? ' carte-tache-prioritaire' : '') +
-      (fait ? ' carte-tache-faite' : '') + '" data-ticket="' + ech(t.uuid) + '">' +
+      (fait ? ' carte-tache-faite' : '') + (t.uuid === S.montreNeuf ? ' carte-tache-neuve' : '') +
+      '" data-ticket="' + ech(t.uuid) + '">' +
       (jete ? '' : '<button type="button" class="tache-rond" data-action="ticket-rond" data-uuid="' + ech(t.uuid) +
         '" aria-pressed="' + fait + '" aria-label="' + ech((fait ? 'Remettre à faire « ' : 'Terminer « ') + apercu.titre) +
         ' »"><span aria-hidden="true">✓</span></button>') +
@@ -1320,7 +1321,9 @@
       '</main>' +
       '<div class="actions-note">' +
       '<button type="button" data-action="note-dicter">Dicter</button>' +
-      '<button type="button" class="action-forte" data-action="ticket-fait">' + (fait ? 'Remettre à faire' : '✓ Terminé') + '</button>' +
+      // « Terminé » sur un ticket qu'on est en train d'écrire se prenait pour « j'ai fini d'écrire ».
+      '<button type="button" class="action-forte" data-action="' + (S.neuf ? 'ticket-enregistrer">Enregistrer'
+        : 'ticket-fait">' + (fait ? 'Remettre à faire' : '✓ Terminé')) + '</button>' +
       '<button type="button" class="action-danger" data-action="note-etat" data-etat="corbeille">Supprimer</button>' +
       '</div>' +
       temoinDictee()
@@ -2834,7 +2837,8 @@
   // stockage date d'avant : le montrer effacerait les derniers mots.
   var ecritures = 0;
 
-  function ouvrirNote(note) {
+  // `neuf` : il vient de naître d'une note. Sans `note`, une page blanche, neuve elle aussi.
+  function ouvrirNote(note, neuf) {
     if (!estDessus()) S.sorte = S.vues[S.ecran] ? S.ecran : 'notes';
     if (S.vues[S.ecran]) S.vues[S.ecran].defilement = window.scrollY;
     // Au retour, elle doit se voir : pas sous « Archivées » ni « De côté ».
@@ -2866,7 +2870,7 @@
     if (ticket) S.reglages = reglagesDe(note || S.naissance);
     S.etatOuvert = note ? note.etat : 'active';
     S.ouvertLe = note ? note.modifie_le : null;
-    S.neuf = !note;
+    S.neuf = !note || neuf === true;
     S.genre = 'note';
     derniereFrappe = 0;
     // L'échec d'une note d'avant ne dit rien de celle-ci.
@@ -3097,9 +3101,10 @@
       ? fileNote.then(function () { return changerEtat('corbeille', VIDEES[S.sorte]); })
       : garderNote().then(function (garde) {
         if (!garde) throw new Error('ton texte est toujours là, copie-le avant de fermer.');
-        var ou = S.sorte === 'tickets' && S.neuf ? ouRange(noteDe(S.edition)) : null;
+        var neuf = S.sorte === 'tickets' && S.neuf ? noteDe(S.edition) : null;
+        if (neuf) situerNeuf(neuf);
         quitterNote();
-        if (ou) signaler('Ticket rangé dans « ' + ou + ' ».');
+        if (neuf) montrerNeuf(neuf.uuid);
       });
     fin.catch(function (e) {
       empiler();
@@ -3113,15 +3118,38 @@
     });
   }
 
-  // Un ticket neuf que la liste d'où il vient ne montre pas : où est-il ?
-  function ouRange(t) {
+  // Un ticket neuf se montre une fois fermé : dans la liste d'où il vient si elle le contient, sinon dans
+  // tout son projet, colonnes dépliées.
+  function situerNeuf(t) {
     var vue = S.vues.tickets;
-    var projet = projetMontre();
-    if (!t || !projet) return null;
-    var montre = vue.choix !== null && Core.groupesBacklog(S.tickets, S.colonnes, projet.cle, vue.choix)
-      .some(function (g) { return g.tickets.indexOf(t) !== -1; });
-    var c = Core.colonneDe(t, Core.indexColonnes(S.colonnes));
-    return montre ? null : (t.cible === projet.cle ? '' : t.cible_nom + ' · ') + (c ? Core.nomColonne(c) : 'Rendez-vous');
+    if (!projetMontre()) return;
+    function contient(choix) {
+      return Core.groupesBacklog(visibles(S.tickets), S.colonnes, projetMontre().cle, choix)
+        .some(function (g) { return g.tickets.indexOf(t) !== -1; });
+    }
+    if (vue.recherche.trim() === '' && vue.choix !== null && contient(vue.choix)) return;
+    if (vue.choix === null) vue.hautSommaire = vue.recherche.trim() ? 0 : vue.defilement;
+    vue.recherche = '';
+    if (t.cible !== projetMontre().cle) {
+      choisirProjet(t.cible);
+      vue.hautSommaire = 0;
+    }
+    vue.choix = contient('fait') ? 'fait' : 'tout';
+  }
+
+  // Au milieu de l'écran, entouré quelques secondes.
+  var minuteurNeuf = null;
+  function montrerNeuf(uuid) {
+    S.montreNeuf = uuid;
+    repeindreListe();
+    var carte = racine().querySelector('.carte-tache-neuve');
+    if (carte) carte.scrollIntoView({ block: 'center' });
+    clearTimeout(minuteurNeuf);
+    minuteurNeuf = setTimeout(function () {
+      S.montreNeuf = null;
+      var encore = racine().querySelector('.carte-tache-neuve');
+      if (encore) encore.classList.remove('carte-tache-neuve');
+    }, 4000);
   }
 
   // Referme la note ou la fiche, et l'envoie.
@@ -3153,9 +3181,8 @@
     var neuve = Core.uuid();
     if (Core.noteVide(S.texte) && !noteDe(depart)) {
       // Une page encore blanche : c'est une idée ou un ticket qu'on voulait écrire.
-      ouvrirDans(sorte, Object.assign({ uuid: neuve, texte: '', etat: 'active' }, naissance));
+      ouvrirDans(sorte, Object.assign({ uuid: neuve, texte: '', etat: 'active' }, naissance), true);
       S.naissance = naissance;
-      S.neuf = true;
       document.getElementById('idee-titre').focus();
       return;
     }
@@ -3175,7 +3202,7 @@
           return Store.ecrireNote(depart, { etat: 'archivee' }, null, 'notes').then(function (note) {
             retenir(note, 'notes');
             // Partie voir ailleurs entre-temps : elle existe, elle ne s'ouvre pas d'elle-même.
-            if (S.ecran === 'note' && S.edition === depart) ouvrirDans(sorte, objet);
+            if (S.ecran === 'note' && S.edition === depart) ouvrirDans(sorte, objet, true);
             else repeindreListe();
             echanger();
             signaler((sorte === 'idees' ? 'Idée créée' : 'Ticket créé') + (objet.cible_nom ? ' dans ' + objet.cible_nom : '') + '.',
@@ -3186,12 +3213,12 @@
   }
 
   // Au retour, c'est sa liste qui se montre.
-  function ouvrirDans(sorte, objet) {
+  function ouvrirDans(sorte, objet, neuf) {
     S.vues[sorte].rangees = false;
     S.sorte = sorte;
     S.dessous = sorte;
     if (sorte === 'tickets') choisirProjet(objet.cible);
-    ouvrirNote(objet);
+    ouvrirNote(objet, neuf);
   }
 
   function redevenirNote(sorte, neuve, depart, avant) {
@@ -4656,6 +4683,8 @@
       ouvrirListe(el.dataset.cle);
     } else if (action === 'ticket-rond') {
       basculerRond(el.dataset.uuid);
+    } else if (action === 'ticket-enregistrer') {
+      fermerNote();
     } else if (action === 'ticket-fait') {
       terminerOuvert();
     } else if (action === 'ticket-prioritaire') {
