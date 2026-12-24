@@ -668,16 +668,6 @@ body {
   color: rgba(38, 40, 42, 0.55);
 }
 
-.titre-projet {
-  font-size: 22px;
-  letter-spacing: 0.5px;
-  text-transform: none;
-  color: var(--encre);
-  border-left: 6px solid var(--teinte);
-  padding-left: 12px;
-  margin-top: 16px;
-}
-
 .explication {
   margin: 0 0 14px;
   font-size: 16px;
@@ -861,205 +851,379 @@ code {
   margin-bottom: 6px;
 }
 
-/* ---- Backlogs ---- */
+/* ---- Backlog : le sommaire d'un projet ---- */
 
-/* Avertissement de fraîcheur : bien en évidence, en tête de l'écran (D16). */
-.bandeau-fraicheur {
-  background: rgba(194, 162, 75, 0.2);
-  border: 2px solid rgba(194, 162, 75, 0.55);
-  border-radius: 18px;
-  padding: 18px;
-  margin: 22px 16px 0;
-}
-
-.bandeau-titre {
-  margin: 0;
-  font-size: 19px;
-  font-weight: 700;
-}
-
-.bandeau-detail {
-  margin: 6px 0 14px;
-  font-size: 16px;
-  color: rgba(38, 40, 42, 0.68);
-}
-
-.ligne-projet {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  font: inherit;
-  text-align: left;
-  background: color-mix(in srgb, var(--teinte, #8a8f94) 12%, #ffffff);
-  border: none;
-  border-left: 6px solid var(--teinte, #8a8f94);
-  border-radius: 14px;
-  padding: 18px 16px;
-  margin-bottom: 12px;
-  cursor: pointer;
-}
-
-.ligne-projet:last-child {
-  margin-bottom: 0;
-}
-
-.ligne-projet-nom {
-  flex: 1;
-  font-size: 19px;
-  font-weight: 600;
-}
-
-.ligne-projet-compte {
-  font-size: 16px;
-  color: rgba(38, 40, 42, 0.5);
-}
-
-.colonne {
-  margin-bottom: 12px;
-}
-
-.colonne-entete {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  font: inherit;
-  text-align: left;
-  background: rgba(52, 80, 90, 0.06);
-  border: none;
-  border-left: 6px solid var(--teinte, #8a8f94);
-  border-radius: 12px;
-  padding: 16px;
-  cursor: pointer;
-}
-
-.colonne-nom {
-  flex: 1;
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.colonne-compte,
-.colonne-fleche {
-  font-size: 16px;
-  color: rgba(38, 40, 42, 0.5);
-}
-
-.colonne-tickets {
-  padding: 10px 0 0 10px;
-}
-
-.ticket {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-  font: inherit;
-  text-align: left;
+/* Trois formes, comme au PC : une vue s'écrit seule, une famille en capitales, une colonne porte sa
+   couleur à gauche. */
+.sommaire {
+  margin-top: 14px;
   background: var(--papier);
   border: 1px solid var(--trait);
-  border-radius: 12px;
-  padding: 14px;
-  margin-bottom: 10px;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.sommaire-ligne {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 50px;
+  font: inherit;
+  font-size: 17px;
+  text-align: left;
+  color: var(--encre);
+  background: none;
+  border: none;
+  border-top: 1px solid rgba(38, 40, 42, 0.07);
+  padding: 8px 16px;
   cursor: pointer;
 }
 
-.ticket-titre {
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.4;
+.sommaire-ligne:first-child {
+  border-top: none;
 }
 
-.ticket-bas {
+.sommaire-nom {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sommaire-vue {
+  font-weight: 600;
+}
+
+.sommaire-rouge {
+  color: #9e2f2a;
+}
+
+.sommaire-famille {
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: rgba(38, 40, 42, 0.62);
+}
+
+.sommaire-colonne .sommaire-nom,
+.sommaire-sous .sommaire-nom {
+  border-left: 5px solid var(--teinte);
+  padding: 4px 0 4px 11px;
+}
+
+.sommaire-sous {
+  padding-left: 30px;
+}
+
+.sommaire-gestes {
   display: flex;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 20px;
+  margin-top: 6px;
+}
+
+.sommaire-gestes button {
+  min-height: 48px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ardoise);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: none;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+/* ---- Backlog : une liste de tickets ---- */
+
+.liste-tete {
+  display: flex;
   align-items: center;
+  gap: 6px;
+  margin: 12px 0 0 -10px;
+}
+
+.liste-tete p {
+  margin: 0;
+  font-size: 13px;
+  color: rgba(38, 40, 42, 0.62);
+}
+
+.liste-tete h2 {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.liste-retour {
+  flex: none;
+  width: 48px;
+  height: 52px;
+  font: inherit;
+  font-size: 26px;
+  line-height: 1;
+  color: var(--ardoise);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.groupe-tickets {
+  margin-top: 14px;
+}
+
+.titre-groupe {
+  --teinte: var(--ardoise);
+  margin: 22px 0 8px;
+  font-size: 16px;
+  border-left: 5px solid var(--teinte);
+  padding-left: 10px;
+}
+
+/* La carte d'un ticket : le rond termine, le reste ouvre. */
+.carte-tache {
+  display: flex;
+  margin-bottom: 8px;
+  background: var(--papier);
+  border: 1px solid var(--trait);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+/* Une seule lettre cherchée peut rendre tous les tickets : le navigateur ne met en page que les cartes
+   visibles, sinon chaque frappe attendait. Pas ailleurs : une hauteur estimée fausserait le retour à la
+   même place. */
+.groupe-cherche .carte-tache {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+
+.carte-tache-prioritaire {
+  border-left: 5px solid #9e2f2a;
+}
+
+/* Toute la bande de gauche se touche, le rond n'en est que le dessin. */
+.tache-rond {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 50px;
+  font: inherit;
+  color: transparent;
+  background: none;
+  border: none;
+  padding: 14px 0 0;
+  cursor: pointer;
+}
+
+.tache-rond span {
+  display: block;
+  width: 26px;
+  height: 26px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 22px;
+  border: 2px solid rgba(38, 40, 42, 0.38);
+  border-radius: 50%;
+}
+
+.tache-rond[aria-pressed="true"] span {
+  color: #ffffff;
+  background: var(--sauge);
+  border-color: var(--sauge);
+}
+
+.tache-corps {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: inherit;
+  text-align: left;
+  color: var(--encre);
+  background: none;
+  border: none;
+  padding: 10px 14px 12px 0;
+  cursor: pointer;
+}
+
+.tache-corps:first-child {
+  padding-left: 14px;
+}
+
+.tache-corps .carte-suite {
+  -webkit-line-clamp: 3;
+}
+
+.carte-tache-faite .carte-titre {
+  font-weight: 400;
+  color: rgba(38, 40, 42, 0.6);
+  text-decoration: line-through;
+}
+
+.carte-colonne {
+  border-left: 4px solid var(--teinte);
+  padding-left: 6px;
+}
+
+.carte-date {
+  font-weight: 600;
+  color: var(--ardoise);
+}
+
+.en-retard {
+  color: #9e2f2a;
+}
+
+.carte-rappel {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sauge);
+}
+
+/* ---- Un ticket ouvert : ce qui se règle autour du texte ---- */
+
+/* Le projet et la colonne sur une seule ligne : le texte garde la place. */
+.places {
+  display: flex;
   gap: 8px;
 }
 
-.ticket-date {
-  font-size: 14px;
-  color: rgba(38, 40, 42, 0.55);
+.places > * {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0 0 10px;
 }
 
-/* Colonne RDV globale : les cartes d'un AUTRE projet portent son nom et sa couleur, comme
-   les cartes étrangères du Kanban du Cockpit. */
-.colonne-portee {
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  color: rgba(38, 40, 42, 0.45);
+.places select {
+  width: 100%;
+  text-overflow: ellipsis;
 }
 
-.ticket-etranger {
-  border-left: 6px solid var(--teinte, #8a8f94);
+.reglages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
-.ticket-projet {
-  font-size: 13px;
+.reglage {
+  min-height: 44px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--encre);
+  background: rgba(52, 80, 90, 0.08);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.reglage-pose {
   font-weight: 600;
-  color: var(--ardoise);
-  background: color-mix(in srgb, var(--teinte, #8a8f94) 18%, #ffffff);
-  border-radius: 999px;
-  padding: 3px 10px;
+  background: #ffffff;
+  border-color: rgba(52, 80, 90, 0.35);
 }
 
-/* Un RDV honoré reste dans la colonne RDV, mais s'efface visuellement. */
-.ticket-honore .ticket-titre {
-  color: rgba(38, 40, 42, 0.55);
+.reglage.en-retard {
+  color: #9e2f2a;
+  border-color: #9e2f2a;
 }
 
-.ticket-fait {
-  font-size: 13px;
+.reglage-prioritaire[aria-pressed="true"] {
   font-weight: 600;
-  color: var(--sauge);
-}
-
-/* La marque « prioritaire Home », visible (D15). */
-.marque-prioritaire {
-  display: inline-block;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
   color: #ffffff;
-  background: var(--sauge);
-  border-radius: 999px;
-  padding: 3px 10px;
+  background: #9e2f2a;
 }
 
-.ticket-colonne {
-  margin: 0;
-  font-size: 14px;
+.reglage-rappel[aria-pressed="true"] {
   font-weight: 600;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: rgba(38, 40, 42, 0.5);
+  color: #ffffff;
+  background: var(--ardoise);
 }
 
-.ticket-detail-titre {
-  margin: 8px 0 0;
-  font-size: 22px;
-  line-height: 1.35;
-}
-
-.ticket-detail-date {
-  margin: 8px 0 0;
+.choix-fixe {
+  align-items: center;
+  min-height: 48px;
   font-size: 16px;
-  color: rgba(38, 40, 42, 0.6);
+  font-weight: 600;
 }
 
-/* Depuis le 15-08-2026, la description n'est plus un bloc de texte préformaté mais un
-   RENDU (voir `Core.htmlTexteRiche`) : les sauts de ligne sont des blocs, `pre-wrap`
-   n'a donc plus lieu d'être — il doublerait chaque retour à la ligne. */
-.ticket-detail-description {
-  margin: 14px 0;
-  font-size: 17px;
-  line-height: 1.55;
+h2.titre-idee {
+  margin: 0;
   overflow-wrap: anywhere;
 }
+
+.actions-note .action-forte {
+  color: #ffffff;
+  background: var(--sauge);
+  border-radius: 12px;
+  margin: 7px 4px;
+  min-height: 46px;
+}
+
+.natures {
+  margin-bottom: 14px;
+}
+
+.ligne-heure {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+  font-weight: 600;
+}
+
+.ligne-heure .champ-heure {
+  width: 120px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.champ-famille {
+  min-height: 52px;
+  margin-top: 10px;
+}
+
+.ligne-famille {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  margin: 8px 0 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-align: left;
+  text-transform: uppercase;
+  color: rgba(38, 40, 42, 0.62);
+  background: none;
+  border: none;
+  padding: 10px 2px 0;
+}
+
+.ligne-famille-geste {
+  flex: none;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ardoise);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---- Le texte riche, rendu ---- */
 
 .tr-rendu .tr-p {
   margin: 0;
@@ -1535,6 +1699,16 @@ code {
   margin-top: 0;
   padding: 0;
   border-radius: 12px;
+}
+
+/* Dans une fenêtre, l'adresse a sa propre ligne : sur un petit écran, elle ne se lisait plus. */
+.feuille .rangee-lien {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.feuille .rangee-lien .champ-lien:first-child {
+  flex: 1 1 100%;
 }
 
 /* Interrupteurs (rappel Home, coup de cœur) : une grosse ligne cochable. */

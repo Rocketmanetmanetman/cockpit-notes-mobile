@@ -529,6 +529,203 @@
         egal(Object.keys(Core.COULEURS).length, 12);
       });
 
+      // ---- Les tickets et leurs colonnes (24-12-2026) ----
+
+      function col(uuid, libelle, plus) {
+        return Object.assign(rang(uuid, libelle, H1, { id: 1, rendu_le: H1, famille: null, terminale: false }), plus);
+      }
+
+      function tick(uuid, texte, colonne, plus) {
+        return Object.assign({
+          uuid: uuid, texte: texte, cible: 'proj:1', cible_nom: 'Maison', colonne: colonne, date_nature: null, date_valeur: null,
+          rappel: false, prioritaire: false, liens: [], partages: [], ordre: 0, etat: 'active',
+          modifie_le: H1, transmis_le: H1, cree_le: H1,
+        }, plus);
+      }
+
+      function rdv(uuid, quand, plus) {
+        return tick(uuid, uuid, null, Object.assign({ date_nature: 'rdv', date_valeur: quand }, plus));
+      }
+
+      function duPcT(tickets, archives, effaces) {
+        return { tickets: tickets || [], archives: archives || [], effaces: effaces || [] };
+      }
+
+      // Un projet à deux familles, une colonne seule, « Fait » ; un autre projet.
+      var COLONNES = [
+        col('a1', 'Courses', { famille: 'Achats', ordre: 1 }), col('s', 'Vrac', { ordre: 2 }), col('a2', 'Cadeaux', { famille: 'Achats', ordre: 3 }),
+        col('t', 'Travaux', { famille: 'travaux', ordre: 4 }), col('f', 'Fait', { terminale: true, ordre: 5 }),
+        col('b', 'Autre', { cible: 'proj:2', ordre: 1 }), col('bf', 'Fait', { cible: 'proj:2', terminale: true, ordre: 2 }),
+        col('morte', 'Ancienne', { etat: 'supprimee', vers: 'a2' }),
+      ];
+
+      function noms(tickets) { return tickets.map(function (t) { return t.uuid; }).join(' '); }
+
+      test('le lot passe en version 6 dès qu\'un ticket ou une colonne part', function () {
+        egal([Core.buildLot([], 'u', 'g', [], [], [], []).version, Core.buildLot([], 'u', 'g').tickets], [3, undefined]);
+        var lot = Core.buildLot([], 'u', 'g', [], [], [tick('x', ' Appeler \nla page\n', 'a1', {
+          rappel: true, prioritaire: true, liens: [{ libelle: '', url: ' https://exemple.fr ' }, { url: '' }], ouvert_le: H1, modifie_le: H2, transmis_le: H1,
+          partages: ['proj:2'], date_nature: 'echeance', date_valeur: '2027-01-02',
+        })], [col('n', 'Neuve', { transmis_le: '', famille: 'Achats', couleur: 'bleu' })]);
+        egal(lot.version, 6);
+        egal(lot.tickets, [{
+          uuid: 'x', titre: 'Appeler', description: 'la page', cible: 'proj:1', cible_nom: 'Maison', colonne: 'a1',
+          date_nature: 'echeance', date_valeur: '2027-01-02', rappel: true, prioritaire: true,
+          liens: [{ libelle: '', url: 'https://exemple.fr' }], etat: 'active', modifie_le: H2, ouvert_le: H1, cree_le: H1,
+        }]);
+        egal(lot.colonnes, [{ uuid: 'n', cible: 'proj:1', libelle: 'Neuve', couleur: 'bleu', etat: 'active', vers: null, modifie_le: H1, famille: 'Achats' }]);
+        egal(Core.buildLot([], 'u', 'g', [], [], ['corbeille', 'archivee', 'effacee'].map(function (e) { return tick('x', 'x', 'a1', { etat: e }); }))
+          .tickets.map(function (t) { return t.etat; }), ['corbeille', 'active', 'corbeille'], 'archivé, il le reste au PC');
+      });
+
+      test('backlogs.json rend ses tickets et ses colonnes ; celui d\'avant n\'en rend aucun', function () {
+        var brut = { format: 'cockpit-backlogs', version: 1, genere_le: 'g', projets: [{ cle: 'proj:1', nom: 'Maison', colonnes: [
+          { libelle: 'RDV', systeme: true, tickets: [{ uuid: 'r', titre: 'Dentiste', description: '', date_nature: 'rdv', date_valeur: '2027-01-02 14:00', colonne: null, modifie_le: H1 }] },
+          { uuid: 'c', id: 4, libelle: 'Vrac', cle_couleur: 'bleu', famille: 'Achats', terminale: false, modifie_le: H1, tickets: [
+            { titre: 'sans identité' },
+            { uuid: 'a', titre: 'Une', description: 'page', colonne: 'c', prioritaire_home: true, prioritaire: false, partages: ['proj:2'], modifie_le: H2, cree_le: H1 }] },
+          { uuid: 'f', id: 5, libelle: 'Fait', cle_couleur: 'sauge', terminale: true, modifie_le: H1, tickets: [] }] }] };
+        var avant = Core.parseReferentiel(JSON.stringify(brut));
+        egal([avant.ok, avant.tickets, avant.colonnes], [true, null, null]);
+        brut.tickets_disparus = {
+          corbeille: [{ uuid: 'j', titre: 'Jeté', projet: 'proj:1', colonne: 'c', modifie_le: H1 }], archives: [{ uuid: 'k', modifie_le: H1 }],
+          effaces: ['l'], colonnes_effacees: [{ uuid: 'm', vers: 'c', modifie_le: H1 }],
+        };
+        var lu = Core.parseReferentiel(JSON.stringify(brut));
+        egal(lu.tickets.tickets.map(function (t) { return [t.uuid, t.texte, t.cible_nom, t.colonne, t.rappel, t.prioritaire, t.partages.length, t.ordre, t.etat]; }), [
+          ['r', 'Dentiste\n', 'Maison', null, false, false, 0, 0, 'active'], ['a', 'Une\npage', 'Maison', 'c', true, false, 1, 1, 'active'],
+          ['j', 'Jeté\n', 'Maison', 'c', false, false, 0, null, 'corbeille']]);
+        egal([lu.tickets.archives.length, lu.tickets.effaces], [1, ['l']]);
+        egal(lu.colonnes.categories.map(function (c) { return [c.uuid, c.id, c.cible, c.libelle, c.couleur, c.famille, c.terminale, c.ordre]; }),
+          [['c', 4, 'proj:1', 'Vrac', 'bleu', 'Achats', false, 1], ['f', 5, 'proj:1', 'Fait', 'sauge', null, true, 2]]);
+        egal(lu.colonnes.effacees.length, 1);
+      });
+
+      test('fusion des tickets : la plus récente gagne, à égalité le PC, et l\'écho ne change rien', function () {
+        function fusion(ici, pc) { return Core.fusionnerTickets([ici], duPcT([pc])).map(function (t) { return [t.texte, Core.aEnvoyer(t)]; }); }
+        egal(fusion(tick('x', 'ici', 'a1'), tick('x', 'pc', 'a1', { modifie_le: H2 })), [['pc', false]]);
+        egal(fusion(tick('x', 'ici', 'a1', { transmis_le: '' }), tick('x', 'pc', 'a1')), [['pc', false]]);
+        egal(fusion(tick('x', 'ici', 'a1', { modifie_le: H2 }), tick('x', 'pc', 'a1')), []);
+        egal(fusion(tick('x', '\nune ligne\nsuite', 'a1'), tick('x', 'une ligne\nsuite', 'a1')), [], 'le titre tiré de la page');
+        ['colonne', 'date_valeur', 'prioritaire', 'rappel', 'ordre', 'partages', 'liens'].forEach(function (champ) {
+          var pc = tick('x', 'x', 'a1');
+          pc[champ] = champ === 'partages' ? ['proj:2'] : champ === 'liens' ? [{ libelle: '', url: 'u' }] : 'autre';
+          egal(fusion(tick('x', 'x', 'a1'), pc).length, 1, champ);
+        });
+        egal(Core.fusionnerTickets([], duPcT([tick('x', 'neuf', 'a1')])).length, 1, 'un inconnu entre');
+        egal(Core.fusionnerTickets([tick('x', 'ici', 'a1')], duPcT()), [], 'un absent n\'est jamais touché');
+      });
+
+      test('plus récent ici, un ticket garde tout sauf ce que seul le PC règle : l\'ordre et les partages', function () {
+        function fusion(ici, pc) {
+          return Core.fusionnerTickets([Object.assign(tick('x', 'ici', 'a1', { modifie_le: H2 }), ici)], duPcT([tick('x', 'pc', 'a1', pc)]))
+            .map(function (t) { return [t.texte, t.ordre, t.partages.join(), Core.aEnvoyer(t)]; });
+        }
+        egal(fusion({}, { ordre: 4, partages: ['proj:2'] }), [['ici', 4, 'proj:2', true]]);
+        egal(fusion({ colonne: 's', ordre: null }, { ordre: 4 }), [], 'déplacé ici : il reste en bas');
+        egal(fusion({ cible: 'proj:2', colonne: 'b', ordre: null }, { partages: ['proj:2'] }), [], 'pas de partage avec son propre projet');
+        egal(fusion({ date_nature: 'rdv' }, { partages: ['proj:2'] }), [], 'un rendez-vous ne se partage pas');
+      });
+
+      test('archivé ou effacé au PC, un ticket quitte l\'écran ; ce que le PC n\'a pas reçu part d\'abord', function () {
+        var ici = [tick('a', 'à ranger', 'a1'), tick('b', 'corrigé ici', 'a1', { modifie_le: H2 }), tick('c', 'effacé', 'a1', { modifie_le: H2 }), tick('d', 'reste', 'a1')];
+        var recus = duPcT([], [{ uuid: 'a', modifie_le: H1 }, { uuid: 'b', modifie_le: H1 }, { uuid: 'inconnu', modifie_le: H1 }, null], ['c', 'inconnu']);
+        var r = Core.fusionnerTickets(ici, recus);
+        egal(r.map(function (t) { return [t.uuid, t.texte, t.etat, Core.aEnvoyer(t)]; }), [['a', 'à ranger', 'archivee', false], ['c', 'effacé', 'effacee', false]]);
+        egal(Core.fusionnerTickets(r, recus), [], 'une seule fois');
+        egal(noms(Core.perduesTickets(ici, recus)), 'c');
+        egal(noms(Core.perduesTickets([tick('a', 'pas parti', 'a1', { transmis_le: '' })], duPcT([], [{ uuid: 'a', modifie_le: H2 }]))), 'a', 'archivé au PC');
+        egal(noms(Core.perduesTickets([tick('a', 'pas parti', 'a1', { transmis_le: '' })], duPcT([tick('a', 'pc', 'a1', { modifie_le: H2 })]))), 'a');
+        egal(noms(Core.perduesTickets([tick('a', 'parti', 'a1')], duPcT([tick('a', 'pc', 'a1', { modifie_le: H2 })]))), '', 'déjà reçu');
+        egal(noms(Core.perduesTickets([tick('a', 'pas parti', 'a1', { modifie_le: H2 })], duPcT([tick('a', 'pc', 'a1', { ordre: 9 })]))), '', 'il reste ici');
+      });
+
+      test('un ticket suit sa colonne supprimée ; un rendez-vous à venir n\'en a pas', function () {
+        var index = Core.indexColonnes(COLONNES.concat([col('x', 'x', { etat: 'supprimee', vers: 'y' }), col('y', 'y', { etat: 'supprimee', vers: 'x' })]));
+        function ou(t) { var c = Core.colonneDe(t, index); return c && c.uuid; }
+        egal([ou(tick('i', 'i', 'a2')), ou(tick('i', 'i', 'morte')), ou(tick('i', 'i', 'inconnue')), ou(tick('i', 'i', null)), ou(tick('i', 'i', 'x'))],
+          ['a2', 'a2', 'a1', 'a1', 'a1']);
+        egal([ou(rdv('i', 'q')), ou(rdv('i', 'q', { colonne: 'a2' })), ou(rdv('i', 'q', { colonne: 'f' }))], [null, null, 'f']);
+        egal(ou(tick('i', 'i', 'a2', { cible: 'proj:2' })), 'b', 'jamais celle d\'un autre projet');
+        egal(ou(tick('i', 'i', 'a2', { cible: 'proj:9' })), null);
+      });
+
+      var TICKETS = [
+        tick('1', 'Acheter des vis', 'a1', { ordre: 1, prioritaire: true }), tick('2', 'Liste', 'a1', { ordre: 0 }), tick('3', 'Neuf ici', 'a1', { ordre: null, modifie_le: H3 }),
+        tick('4', 'Écharpe', 'morte', { date_nature: 'echeance', date_valeur: '2027-01-05' }), tick('5', 'Fini', 'f', { modifie_le: H2 }), tick('6', 'Fini avant', 'f'),
+        rdv('7', '2027-01-03 10:00', { prioritaire: true }), rdv('8', '2027-01-02 10:00', { cible: 'proj:2' }), rdv('9', '2026-01-02 10:00', { colonne: 'f', modifie_le: H3 }),
+        tick('10', 'D\'ailleurs', 'b', { cible: 'proj:2', partages: ['proj:1'] }), tick('11', 'Jeté', 'a1', { etat: 'corbeille' }), tick('12', 'Archivé', 'a1', { etat: 'archivee' }),
+        tick('13', 'Effacé', 'a1', { etat: 'effacee' }), tick('14', 'Fini ailleurs', 'bf', { cible: 'proj:2', partages: ['proj:1'] }),
+      ];
+
+      test('sommaire : les vues, les familles d\'un seul tenant, « Fait » et la corbeille, avec leurs nombres', function () {
+        egal(Core.sommaireBacklog(TICKETS, COLONNES, 'proj:1').map(function (l) { return [l.cle, l.libelle, l.forme, l.compte]; }), [
+          ['tout', 'Tout ce qui est à faire', 'vue', 5], ['prioritaires', 'Prioritaires', 'vue', 2], ['dates', 'Avec une date', 'vue', 3],
+          ['partages', 'Partagés avec ce projet', 'vue', 1],
+          ['f:Achats', 'Achats', 'famille', 4], ['c:a1', 'Courses', 'sous', 3], ['c:a2', 'Cadeaux', 'sous', 1],
+          ['c:t', 'Travaux', 'colonne', 0], ['c:s', 'Vrac', 'colonne', 0], ['fait', '✓ Fait', 'vue', 3], ['corbeille', 'Corbeille', 'vue', 1]]);
+        egal(Core.sommaireBacklog([], COLONNES, 'proj:2').map(function (l) { return l.cle; }), ['tout', 'prioritaires', 'dates', 'c:b', 'fait'], 'rien de partagé, rien de jeté');
+      });
+
+      test('liste : chaque ligne du sommaire ouvre les siens, groupés et dans l\'ordre', function () {
+        function vus(choix) { return Core.groupesBacklog(TICKETS, COLONNES, 'proj:1', choix).map(function (g) { return [g.titre, noms(g.tickets)]; }); }
+        egal(vus('tout'), [['Rendez-vous', '7'], ['Courses', '2 1 3'], ['Cadeaux', '4']]);
+        egal(vus('prioritaires'), [['Rendez-vous', '7'], ['Courses', '1']]);
+        egal(vus('dates'), [['Rendez-vous', '8 7'], ['Échéances', '4']], 'les rendez-vous de tous les projets');
+        egal([vus('partages'), vus('fait'), vus('corbeille')], [[['Partagés avec ce projet', '10']], [['Fait', '9 5 6']], [['Corbeille', '11']]]);
+        egal([vus('f:Achats'), vus('c:a2'), vus('c:t'), vus('c:inconnue')], [[['Courses', '2 1 3'], ['Cadeaux', '4']], [['Cadeaux', '4']], [], []]);
+        Core.sommaireBacklog(TICKETS, COLONNES, 'proj:1').forEach(function (l) {
+          var total = vus(l.cle).reduce(function (n, g) { return n + g[1].split(' ').length; }, 0);
+          egal(total, l.compte, l.cle + ' : le nombre annoncé');
+        });
+      });
+
+      test('combien il reste à faire par projet, le même nombre que son sommaire', function () {
+        egal(Core.aFaireParProjet(TICKETS, COLONNES), { 'proj:1': 5, 'proj:2': 2 });
+        egal(Core.sommaireBacklog(TICKETS, COLONNES, 'proj:2')[0].compte, 2);
+      });
+
+      test('un projet dont les colonnes ne sont pas encore là montre quand même ses tickets', function () {
+        var seuls = [tick('1', 'Orphelin', 'z', { cible: 'proj:9', prioritaire: true }), rdv('2', '2027-01-03 10:00', { cible: 'proj:9' })];
+        function vus(choix) { return Core.groupesBacklog(seuls, COLONNES, 'proj:9', choix).map(function (g) { return [g.titre, noms(g.tickets)]; }); }
+        egal(vus('tout'), [['Rendez-vous', '2'], ['À faire', '1']]);
+        egal(vus('prioritaires'), [['À faire', '1']]);
+        egal(Core.sommaireBacklog(seuls, COLONNES, 'proj:9').map(function (l) { return [l.cle, l.compte]; }), [['tout', 2], ['prioritaires', 1], ['dates', 1]]);
+      });
+
+      test('chercher : partout, sans accents, colonne et famille comprises, les terminés en dernier', function () {
+        var projets = [{ cle: 'proj:2', nom: 'Été', couleur: '#000000' }, { cle: 'proj:1', nom: 'Maison', couleur: '#ffffff' }];
+        function vus(mots) { return Core.chercherTickets(TICKETS, COLONNES, projets, mots).map(function (g) { return [g.titre, noms(g.tickets)]; }); }
+        egal(vus('fini'), [['Été', '14'], ['Maison', '5 6']]);
+        egal(vus('echarpe achats'), [['Maison', '4']]);
+        egal(vus('rdv'), [['Été', '8'], ['Maison', '7']]);
+        egal(vus('maison').map(function (g) { return g[1]; }), ['3 1 2 4 7 9 5 6']);
+        egal([vus('jete'), vus('archive'), vus('vis absent')], [[], [], []]);
+      });
+
+      test('un ticket neuf prend la colonne ouverte, sinon la première ; un nom se cherche dans sa famille', function () {
+        egal(['c:a2', 'f:Achats', 'f:travaux', 'tout', 'fait', 'c:morte'].map(function (choix) { return Core.colonneDuNeuf(COLONNES, 'proj:1', choix).uuid; }),
+          ['a2', 'a1', 't', 'a1', 'a1', 'a1']);
+        egal([Core.premiereColonne(COLONNES, 'proj:2').uuid, Core.premiereColonne(COLONNES, 'proj:9')], ['b', null]);
+        var siennes = COLONNES.filter(function (c) { return c.cible === 'proj:1'; });
+        egal(Core.colonneDuNom(siennes, ' COURSES ', 'achats').uuid, 'a1');
+        egal([Core.colonneDuNom(siennes, 'Courses', ''), Core.colonneDuNom(siennes, 'fait', ''), Core.colonneDuNom(siennes, 'Ancienne', '')], [null, null, null]);
+      });
+
+      test('une heure fait un rendez-vous, un jour seul une échéance ; le retard se voit', function () {
+        var t = tick('x', 'x', 'a1', { prioritaire: true, partages: ['proj:2'] });
+        egal(Core.daterTicket(t, '2027-01-02', '14:00', false), { date_nature: 'rdv', date_valeur: '2027-01-02 14:00', colonne: null, prioritaire: false, partages: [] });
+        egal(Core.daterTicket(t, '2027-01-02', '14:00', true).colonne, 'a1', 'honoré, il reste dans « Fait »');
+        egal([Core.daterTicket(t, '2027-01-02', ''), Core.daterTicket(t, '', '')], [{ date_nature: 'echeance', date_valeur: '2027-01-02' }, { date_nature: null, date_valeur: null }]);
+        var midi = new Date(2027, 0, 2, 12, 0);
+        function retard(plus, fait) { return Core.badgeTicket(tick('x', 'x', 'a1', plus), fait, midi); }
+        egal(retard({ date_nature: 'echeance', date_valeur: '2027-01-02' }), { texte: '02/01/2027', enRetard: false });
+        egal(retard({ date_nature: 'echeance', date_valeur: '2027-01-01' }).enRetard, true);
+        egal(retard({ date_nature: 'echeance', date_valeur: '2027-01-01' }, true).enRetard, false, 'fait');
+        egal([retard({ date_nature: 'rdv', date_valeur: '2027-01-02 11:59' }), retard({ date_nature: 'rdv', date_valeur: '2027-01-02 12:01' }).enRetard, retard({})],
+          [{ texte: '02/01/2027 à 11:59', enRetard: true }, false, null]);
+      });
+
       test('dates : une heure universelle passe à l\'heure d\'ici, une heure d\'ici ne bouge pas', function () {
         egal(Core.dateHeure('2026-12-24 14:07:31'), '24/12/2026 à 14:07');
         var d = new Date(2026, 6, 1, 23, 5);

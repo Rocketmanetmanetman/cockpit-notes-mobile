@@ -17,10 +17,12 @@
   var FORMAT_NOTES = 'cockpit-notes';
   var VERSION = 1;
   // Le lot a sa version à lui : 3 depuis que les notes se corrigent des deux côtés, 4 quand il
-  // porte aussi des idées, 5 quand il porte leurs catégories (24-12-2026).
+  // porte aussi des idées, 5 quand il porte leurs catégories, 6 des tickets et leurs colonnes
+  // (24-12-2026).
   var VERSION_LOT = 3;
   var VERSION_LOT_IDEES = 4;
   var VERSION_LOT_CATEGORIES = 5;
+  var VERSION_LOT_TICKETS = 6;
 
   // Trait de séparation inséré DANS le corps de la note (D5). Il voyage avec le texte :
   // le PC le voit tel quel, et le fichier disque le montre comme une ligne de tirets.
@@ -138,7 +140,7 @@
 
   // Construit l'objet conforme au contrat. Il ne recopie QUE les champs du contrat : ce qui
   // sert au téléphone seul (`transmis_le`) ne part jamais.
-  function buildLot(notes, lotUuid, genereLe, idees, categories) {
+  function buildLot(notes, lotUuid, genereLe, idees, categories, tickets, colonnes) {
     var lot = {
       format: FORMAT_LOT,
       version: VERSION_LOT,
@@ -166,19 +168,51 @@
     }
     if (categories && categories.length > 0) {
       lot.version = VERSION_LOT_CATEGORIES;
-      lot.categories = categories.map(function (c) {
-        return {
-          uuid: c.uuid,
-          cible: c.cible,
-          libelle: c.libelle,
-          couleur: c.couleur,
-          etat: c.etat,
-          vers: c.vers || null,
-          modifie_le: c.modifie_le,
-        };
+      lot.categories = categories.map(categoriePourLePc);
+    }
+    if ((tickets && tickets.length > 0) || (colonnes && colonnes.length > 0)) {
+      lot.version = VERSION_LOT_TICKETS;
+      lot.tickets = (tickets || []).map(ticketPourLePc);
+      lot.colonnes = (colonnes || []).map(function (c) {
+        return Object.assign(categoriePourLePc(c), { famille: c.famille || null });
       });
     }
     return lot;
+  }
+
+  function categoriePourLePc(c) {
+    return {
+      uuid: c.uuid,
+      cible: c.cible,
+      libelle: c.libelle,
+      couleur: c.couleur,
+      etat: c.etat,
+      vers: c.vers || null,
+      modifie_le: c.modifie_le,
+    };
+  }
+
+  function ticketPourLePc(t) {
+    var morceaux = ideeDeTexte(t.texte);
+    return {
+      uuid: t.uuid,
+      titre: morceaux.titre,
+      description: morceaux.description,
+      cible: t.cible || null,
+      cible_nom: t.cible_nom || '',
+      // Celle qu'il désigne, même supprimée depuis : le PC sait où sont allés les autres.
+      colonne: t.colonne || null,
+      date_nature: t.date_nature || null,
+      date_valeur: t.date_valeur || null,
+      rappel: t.rappel === true,
+      prioritaire: t.prioritaire === true,
+      liens: liensPropres(t.liens),
+      // Archivé, il l'est resté au PC : c'est lui seul qui archive.
+      etat: t.etat === 'corbeille' || t.etat === 'effacee' ? 'corbeille' : 'active',
+      modifie_le: t.modifie_le || null,
+      ouvert_le: t.ouvert_le || null,
+      cree_le: t.cree_le || null,
+    };
   }
 
   function ideePourLePc(n) {
@@ -262,6 +296,9 @@
       idees: genre === 'backlogs' ? ideesDuPc(brut, liste) : null,
       // Leurs catégories (backlogs), ou `null` : un Cockpit d'avant ne sait pas recevoir les nôtres.
       categories: genre === 'backlogs' ? categoriesDuPc(brut, liste) : null,
+      // Les tickets et leurs colonnes, sur la même règle.
+      tickets: genre === 'backlogs' ? ticketsDuPc(brut, liste) : null,
+      colonnes: genre === 'backlogs' ? colonnesDuPc(brut, liste) : null,
       // Le projet choisi à l'ouverture des idées (projets).
       projet_idees: brut.projet_idees || null,
     };
@@ -435,9 +472,13 @@
   // ⚠️ Le PC rend le titre qu'il a tiré de la page : c'est la même idée. La prendre pour une autre
   // déplacerait la première ligne sous les yeux de celui qui écrit.
   function memeIdee(a, b) {
-    return texteIdee(a.texte) === texteIdee(b.texte) &&
-      JSON.stringify(a.liens || []) === JSON.stringify(b.liens || []) &&
+    return memeTexte(a, b) &&
       ['etat', 'cible', 'cible_nom', 'categorie', 'categorie_id', 'epinglee'].every(function (c) { return a[c] === b[c]; });
+  }
+
+  function memeTexte(a, b) {
+    return (a.texte === b.texte || texteIdee(a.texte) === texteIdee(b.texte)) &&
+      JSON.stringify(a.liens || []) === JSON.stringify(b.liens || []);
   }
 
   // ---- Les catégories d'idées (24-12-2026, au soir) ----
@@ -453,8 +494,9 @@
     bleu: '#4A8FBE', ardoise: '#34505A', indigo: '#5A52A6', prune: '#7E3B6A', rose: '#BC5578',
     gris: '#8D949B', encre: '#26282A',
   };
-  // Le même plafond qu'au PC.
+  // Les mêmes plafonds qu'au PC. Une colonne : « Fait » comprise.
   var CATEGORIES_MAX = 40;
+  var COLONNES_MAX = 60;
 
   // Les catégories de `backlogs.json`, sous la forme d'ici.
   function categoriesDuPc(brut, projets) {
@@ -540,6 +582,339 @@
     var siennes = categories || [];
     var vrac = siennes.filter(function (c) { return String(c.libelle || '').trim().toLowerCase() === 'vrac'; })[0];
     return vrac || siennes[0] || null;
+  }
+
+  // ---- Les tickets et leurs colonnes (24-12-2026, au soir) ----
+  //
+  // Un ticket a la forme d'une idée ici : `texte` porte son titre et sa page. Une colonne a celle d'une
+  // catégorie, avec sa famille en plus, et se fusionne comme elle. À ne pas défaire :
+  //  - `colonne: null` est un rendez-vous à venir ; honoré, il est dans « Fait » (`terminale`) ;
+  //  - un ticket suit sa colonne supprimée, sans être réécrit ni daté (`colonneDe`) ;
+  //  - `ordre` et `partages` ne viennent que du PC, et ne datent pas un ticket ;
+  //  - `archivee` et `effacee` ne se montrent nulle part : le PC l'a archivé, ou effacé pour de bon.
+
+  // Les tickets de `backlogs.json`, sous la forme d'ici. `null` : un PC d'avant ne saurait pas
+  // recevoir les nôtres.
+  function ticketsDuPc(brut, projets) {
+    var disparus = brut.tickets_disparus;
+    if (!disparus || typeof disparus !== 'object') return null;
+    var tickets = [];
+    var noms = {};
+    function poser(t, cible, etat, rang) {
+      if (!t || !t.uuid) return;
+      tickets.push({
+        uuid: t.uuid,
+        texte: joindreIdee(String(t.titre || '').replace(/\s*\n\s*/g, ' '), String(t.description || '')),
+        cible: cible,
+        cible_nom: noms[cible] || '',
+        colonne: t.colonne || null,
+        date_nature: t.date_nature || null,
+        date_valeur: t.date_valeur || null,
+        rappel: t.prioritaire_home === true,
+        prioritaire: t.prioritaire === true,
+        liens: liensPropres(t.liens),
+        partages: Array.isArray(t.partages) ? t.partages : [],
+        ordre: rang,
+        etat: etat,
+        modifie_le: t.modifie_le,
+        cree_le: t.cree_le || null,
+      });
+    }
+    projets.forEach(function (p) {
+      noms[p.cle] = p.nom || '';
+      (Array.isArray(p.colonnes) ? p.colonnes : []).forEach(function (c) {
+        (c && Array.isArray(c.tickets) ? c.tickets : []).forEach(function (t, rang) { poser(t, p.cle, 'active', rang); });
+      });
+    });
+    (disparus.corbeille || []).forEach(function (t) { poser(t, t && t.projet, 'corbeille', null); });
+    return { tickets: tickets, archives: disparus.archives || [], effaces: disparus.effaces || [] };
+  }
+
+  // Dans la forme que `fusionnerCategories` attend.
+  function colonnesDuPc(brut, projets) {
+    if (!brut.tickets_disparus || typeof brut.tickets_disparus !== 'object') return null;
+    var colonnes = [];
+    projets.forEach(function (p) {
+      (Array.isArray(p.colonnes) ? p.colonnes : []).forEach(function (c, rang) {
+        if (!c || !c.uuid) return;
+        colonnes.push({
+          uuid: c.uuid, id: c.id, cible: p.cle, libelle: c.libelle, couleur: c.cle_couleur, famille: c.famille || null,
+          terminale: c.terminale === true, ordre: rang, etat: 'active', vers: null, modifie_le: c.modifie_le,
+        });
+      });
+    });
+    return { categories: colonnes, effacees: brut.tickets_disparus.colonnes_effacees || [] };
+  }
+
+  function memeTicket(a, b) {
+    return memeTexte(a, b) && memesReglages(a, b) &&
+      ['etat', 'cible', 'cible_nom', 'colonne', 'date_nature', 'date_valeur', 'rappel', 'prioritaire']
+        .every(function (c) { return a[c] === b[c]; });
+  }
+
+  function memesReglages(a, b) {
+    return a.ordre === b.ordre && JSON.stringify(a.partages || []) === JSON.stringify(b.partages || []);
+  }
+
+  // Même règle que les notes. Plus récent ici, un ticket prend quand même ce que seul le PC règle.
+  function fusionnerTickets(locales, recus) {
+    var ici = {};
+    locales.forEach(function (t) { ici[t.uuid] = t; });
+    var changes = fusionnerNotes(locales, recus.tickets, [], memeTicket);
+    recus.tickets.forEach(function (venu) {
+      var t = ici[venu.uuid];
+      if (!t || typeof venu.modifie_le !== 'string' || venu.modifie_le >= t.modifie_le) return;
+      var regle = {
+        partages: t.date_nature === 'rdv' ? [] : venu.partages.filter(function (cle) { return cle !== t.cible; }),
+        ordre: venu.cible === t.cible && venu.colonne === t.colonne ? venu.ordre : t.ordre,
+      };
+      if (!memesReglages(t, regle)) changes.push(Object.assign({}, t, regle));
+    });
+    recus.archives.forEach(function (a) {
+      var t = a && ici[a.uuid];
+      if (!t || typeof a.modifie_le !== 'string' || a.modifie_le < t.modifie_le) return;
+      if (t.etat === 'archivee' && t.modifie_le === a.modifie_le && !aEnvoyer(t)) return;
+      changes.push(Object.assign({}, t, { etat: 'archivee', modifie_le: a.modifie_le, transmis_le: a.modifie_le }));
+    });
+    recus.effaces.forEach(function (uuid) {
+      var t = ici[uuid];
+      if (!t || (t.etat === 'effacee' && !aEnvoyer(t))) return;
+      changes.push(Object.assign({}, t, { etat: 'effacee', transmis_le: t.modifie_le }));
+    });
+    return changes;
+  }
+
+  // Ceux d'ici dont le PC n'a pas la dernière version, et qu'il va remplacer ou retirer de l'écran.
+  function perduesTickets(locales, recus) {
+    var suites = {};
+    fusionnerTickets(locales, recus).forEach(function (t) { suites[t.uuid] = t; });
+    return locales.filter(function (t) {
+      var suite = suites[t.uuid];
+      return suite && aEnvoyer(t) && !aEnvoyer(suite) && !noteVide(t.texte) &&
+        (suite.texte !== t.texte || suite.etat === 'archivee' || suite.etat === 'effacee');
+    });
+  }
+
+  // De quoi retrouver la colonne d'un ticket sans relire la liste à chaque fois.
+  function indexColonnes(colonnes) {
+    var parUuid = {};
+    var premieres = {};
+    trierCategories(colonnes).forEach(function (c) {
+      parUuid[c.uuid] = c;
+      if (c.etat === 'active' && !c.terminale && !premieres[c.cible]) premieres[c.cible] = c;
+    });
+    return { parUuid: parUuid, premieres: premieres };
+  }
+
+  // Là où un ticket se range aujourd'hui, comme au PC. `null` : un rendez-vous à venir.
+  function colonneDe(t, index) {
+    var c = index.parUuid[t.colonne];
+    // Deux supprimées l'une vers l'autre tourneraient en rond.
+    for (var pas = 0; c && c.etat === 'supprimee' && pas < 50; pas++) c = index.parUuid[c.vers];
+    if (c && (c.etat === 'supprimee' || c.cible !== t.cible)) c = null;
+    if (t.date_nature === 'rdv') return c && c.terminale ? c : null;
+    return c || index.premieres[t.cible] || null;
+  }
+
+  function nomColonne(c) { return c.terminale ? 'Fait' : c.libelle; }
+  function teinteColonne(c) { return COULEURS[c.terminale ? 'sauge' : c.couleur] || COULEURS.gris; }
+
+  // Les colonnes d'un projet comme on les lit : « Fait » à part, une famille d'un seul tenant, dans
+  // l'ordre où les familles apparaissent, « sans famille » en dernier.
+  function rangeesColonnes(colonnes, cible) {
+    var siennes = trierCategories(colonnes.filter(function (c) { return c.cible === cible && c.etat === 'active'; }));
+    var familles = [];
+    siennes.forEach(function (c) {
+      if (c.terminale) return;
+      var nom = c.famille || null;
+      var f = familles.filter(function (x) { return x.nom === nom; })[0];
+      if (!f) familles.push(f = { nom: nom, colonnes: [] });
+      f.colonnes.push(c);
+    });
+    var sans = familles.filter(function (f) { return f.nom === null; });
+    return {
+      fait: siennes.filter(function (c) { return c.terminale; })[0] || null,
+      familles: familles.filter(function (f) { return f.nom !== null; }).concat(sans),
+    };
+  }
+
+  function parOrdre(a, b) {
+    function rang(t) { return typeof t.ordre === 'number' ? t.ordre : Infinity; }
+    return rang(a) !== rang(b) ? rang(a) - rang(b) : (a.modifie_le || '') < (b.modifie_le || '') ? -1 : 1;
+  }
+  function parDate(a, b) { return (a.date_valeur || '') < (b.date_valeur || '') ? -1 : 1; }
+  function plusRecent(a, b) { return (a.modifie_le || '') > (b.modifie_le || '') ? -1 : 1; }
+
+  // ⚠️ Mêmes règles et mêmes mots que la page « Backlog » du PC (`src/pages/backlog/vueBacklog.ts`).
+  // Ce que le sommaire ouvre (`choix`) : tout, prioritaires, dates, partages, fait, corbeille,
+  // `f:` et un nom de famille, `c:` et l'identifiant d'une colonne.
+
+  // Les tickets d'un projet, triés une fois pour toutes les vues.
+  function decoupeTickets(tickets, colonnes, cible) {
+    var index = indexColonnes(colonnes);
+    var d = { aFaire: [], faits: [], rdv: [], partages: [], jetes: [], parColonne: {} };
+    tickets.forEach(function (t) {
+      if (t.etat === 'corbeille' && t.cible === cible) d.jetes.push(t);
+      if (t.etat !== 'active') return;
+      var c = colonneDe(t, index);
+      if (c && c.terminale) {
+        if (t.cible === cible) d.faits.push(t);
+        return;
+      }
+      // Les rendez-vous de tous les projets se voient ensemble.
+      if (t.date_nature === 'rdv') d.rdv.push(t);
+      if ((t.partages || []).indexOf(cible) !== -1) d.partages.push(t);
+      if (t.cible !== cible) return;
+      d.aFaire.push(t);
+      // Sans colonne connue ici (projet qui vient d'arriver), il se montre quand même : clé vide.
+      var ou = c ? c.uuid : '';
+      if (c || t.date_nature !== 'rdv') (d.parColonne[ou] = d.parColonne[ou] || []).push(t);
+    });
+    Object.keys(d.parColonne).forEach(function (cle) { d.parColonne[cle].sort(parOrdre); });
+    d.faits.sort(plusRecent);
+    d.jetes.sort(plusRecent);
+    d.rdv.sort(parDate);
+    d.partages.sort(parOrdre);
+    d.echeances = d.aFaire.filter(function (t) { return t.date_nature === 'echeance'; }).sort(parDate);
+    d.prioritaires = d.aFaire.filter(function (t) { return t.prioritaire; });
+    return d;
+  }
+
+  // Le sommaire d'un projet. Une colonne vide y reste : c'est là qu'on range.
+  function sommaireBacklog(tickets, colonnes, cible) {
+    var d = decoupeTickets(tickets, colonnes, cible);
+    var rangees = rangeesColonnes(colonnes, cible);
+    var lignes = [];
+    function vue(cle, libelle, compte) { lignes.push({ cle: cle, libelle: libelle, forme: 'vue', compte: compte }); }
+    function dans(c) { return (d.parColonne[c.uuid] || []).length; }
+    function colonne(c, forme) {
+      lignes.push({ cle: 'c:' + c.uuid, libelle: c.libelle, forme: forme, couleur: teinteColonne(c), compte: dans(c) });
+    }
+    vue('tout', 'Tout ce qui est à faire', d.aFaire.length);
+    vue('prioritaires', 'Prioritaires', d.prioritaires.length);
+    vue('dates', 'Avec une date', d.rdv.length + d.echeances.length);
+    if (d.partages.length > 0) vue('partages', 'Partagés avec ce projet', d.partages.length);
+    rangees.familles.forEach(function (f) {
+      var seule = f.colonnes.length === 1 && replierTexte(f.colonnes[0].libelle) === replierTexte(f.nom || '');
+      if (f.nom === null || seule) return f.colonnes.forEach(function (c) { colonne(c, 'colonne'); });
+      lignes.push({
+        cle: 'f:' + f.nom, libelle: f.nom, forme: 'famille',
+        compte: f.colonnes.reduce(function (n, c) { return n + dans(c); }, 0),
+      });
+      f.colonnes.forEach(function (c) { colonne(c, 'sous'); });
+    });
+    if (rangees.fait) vue('fait', '✓ Fait', d.faits.length);
+    if (d.jetes.length > 0) vue('corbeille', 'Corbeille', d.jetes.length);
+    return lignes;
+  }
+
+  // Combien de tickets restent à faire dans chaque projet.
+  function aFaireParProjet(tickets, colonnes) {
+    var index = indexColonnes(colonnes);
+    var nombres = {};
+    tickets.forEach(function (t) {
+      var c = t.etat === 'active' ? colonneDe(t, index) : null;
+      if (t.etat === 'active' && !(c && c.terminale)) nombres[t.cible] = (nombres[t.cible] || 0) + 1;
+    });
+    return nombres;
+  }
+
+  // Ce qu'une ligne du sommaire montre, en groupes titrés. Un groupe vide n'apparaît pas.
+  function groupesBacklog(tickets, colonnes, cible, choix) {
+    var d = decoupeTickets(tickets, colonnes, cible);
+    var familles = rangeesColonnes(colonnes, cible).familles;
+    var toutes = familles.reduce(function (liste, f) { return liste.concat(f.colonnes); }, []);
+    function seul(titre, liste) { return { titre: titre, tickets: liste }; }
+    function parColonne(voulues, garder) {
+      return voulues.map(function (c) {
+        return { titre: c.libelle, couleur: teinteColonne(c), tickets: (d.parColonne[c.uuid] || []).filter(garder) };
+      });
+    }
+    function tous() { return true; }
+    function prioritaire(t) { return t.prioritaire; }
+    function rdvDuProjet(garder) {
+      return seul('Rendez-vous', d.rdv.filter(function (t) { return t.cible === cible && garder(t); }));
+    }
+    function partout(garder) {
+      return [rdvDuProjet(garder)].concat(parColonne(toutes, garder), seul('À faire', (d.parColonne[''] || []).filter(garder)));
+    }
+    var rendu = choix === 'tout' ? partout(tous)
+      : choix === 'prioritaires' ? partout(prioritaire)
+        : choix === 'dates' ? [seul('Rendez-vous', d.rdv), seul('Échéances', d.echeances)]
+          : choix === 'partages' ? [seul('Partagés avec ce projet', d.partages)]
+            : choix === 'fait' ? [seul('Fait', d.faits)]
+              : choix === 'corbeille' ? [seul('Corbeille', d.jetes)]
+                : parColonne(toutes.filter(function (c) {
+                  return choix === 'c:' + c.uuid || (c.famille && choix === 'f:' + c.famille);
+                }), tous);
+    return rendu.filter(function (g) { return g.tickets.length > 0; });
+  }
+
+  // Cherche dans tous les projets, terminés compris (en dernier). Tous les mots, sans accents.
+  function chercherTickets(tickets, colonnes, projets, recherche) {
+    var mots = replierTexte(recherche).split(/\s+/).filter(Boolean);
+    var index = indexColonnes(colonnes);
+    return projets.map(function (p) {
+      var aFaire = [];
+      var faits = [];
+      tickets.forEach(function (t) {
+        if (t.cible !== p.cle || t.etat !== 'active') return;
+        var c = colonneDe(t, index);
+        var contenu = replierTexte(texteNuRiche(t.texte) + ' ' + p.nom + ' ' + (c ? nomColonne(c) : 'RDV') + ' ' +
+          ((c && c.famille) || ''));
+        if (!mots.every(function (mot) { return contenu.indexOf(mot) !== -1; })) return;
+        (c && c.terminale ? faits : aFaire).push(t);
+      });
+      return { titre: p.nom, couleur: p.couleur, tickets: aFaire.sort(plusRecent).concat(faits.sort(plusRecent)) };
+    }).filter(function (g) { return g.tickets.length > 0; });
+  }
+
+  // La première colonne ordinaire, dans l'ordre du tableau. Même choix que le PC.
+  function premiereColonne(colonnes, cible) {
+    return indexColonnes(colonnes).premieres[cible] || null;
+  }
+
+  // Où se pose un ticket neuf : la colonne ouverte, la première de la famille ouverte, sinon la première.
+  function colonneDuNeuf(colonnes, cible, choix) {
+    var voulue = null;
+    rangeesColonnes(colonnes, cible).familles.forEach(function (f) {
+      f.colonnes.forEach(function (c) {
+        if (!voulue && (choix === 'c:' + c.uuid || (f.nom !== null && choix === 'f:' + f.nom))) voulue = c;
+      });
+    });
+    return voulue || premiereColonne(colonnes, cible);
+  }
+
+  // Celle du projet qui porte déjà ce nom dans la même famille.
+  function colonneDuNom(colonnes, nom, famille) {
+    function plat(texte) { return replierTexte(nomPropre(texte)); }
+    return colonnes.filter(function (c) {
+      return c.etat === 'active' && !c.terminale && plat(c.libelle) === plat(nom) && plat(c.famille) === plat(famille);
+    })[0] || null;
+  }
+
+  // Ce qui change quand un ticket prend cette date (`''` : aucune), avec une heure ou non. Une heure en
+  // fait un rendez-vous : il quitte sa colonne, sauf honoré, et n'est ni prioritaire ni partagé.
+  function daterTicket(t, jour, heure, fait) {
+    if (jour && heure) {
+      return {
+        date_nature: 'rdv', date_valeur: jour + ' ' + heure, colonne: fait ? t.colonne : null,
+        prioritaire: false, partages: [],
+      };
+    }
+    return { date_nature: jour ? 'echeance' : null, date_valeur: jour || null };
+  }
+
+  // La date d'un ticket, et s'il est en retard : une échéance le lendemain, un rendez-vous une fois
+  // l'heure passée. Même règle que le PC (`socle/dates.ts`).
+  function badgeTicket(t, fait, maintenant) {
+    if (!t.date_nature || !t.date_valeur) return null;
+    var rdv = t.date_nature === 'rdv';
+    var instant = horodatage(maintenant).slice(0, 16);
+    return {
+      texte: rdv ? horodatageFr(t.date_valeur) : dateFr(t.date_valeur),
+      enRetard: !fait && (rdv ? instant > t.date_valeur : instant.slice(0, 10) > t.date_valeur),
+    };
   }
 
   // Les projets de ces notes, avec leur nombre : le nom dans l'ordre, « Sans projet » à la fin.
@@ -1845,12 +2220,29 @@
     categorieAccueil: categorieAccueil,
     COULEURS: COULEURS,
     CATEGORIES_MAX: CATEGORIES_MAX,
+    COLONNES_MAX: COLONNES_MAX,
     fusionnerCategories: fusionnerCategories,
     categorieDe: categorieDe,
     categoriesDuLot: categoriesDuLot,
     trierCategories: trierCategories,
     nomPropre: nomPropre,
     categorieDuNom: categorieDuNom,
+    fusionnerTickets: fusionnerTickets,
+    perduesTickets: perduesTickets,
+    indexColonnes: indexColonnes,
+    colonneDe: colonneDe,
+    nomColonne: nomColonne,
+    teinteColonne: teinteColonne,
+    rangeesColonnes: rangeesColonnes,
+    sommaireBacklog: sommaireBacklog,
+    groupesBacklog: groupesBacklog,
+    aFaireParProjet: aFaireParProjet,
+    chercherTickets: chercherTickets,
+    premiereColonne: premiereColonne,
+    colonneDuNeuf: colonneDuNeuf,
+    colonneDuNom: colonneDuNom,
+    daterTicket: daterTicket,
+    badgeTicket: badgeTicket,
     projetsDe: projetsDe,
     trierNotes: trierNotes,
     repartirNotes: repartirNotes,

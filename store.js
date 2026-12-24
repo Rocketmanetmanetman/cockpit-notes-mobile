@@ -14,9 +14,12 @@
 
   var NOM_BASE = 'cockpit-notes-mobile';
   var VERSION_BASE = 1;
-  // Les idées et leurs catégories (24-12-2026) ont chacune leur base : monter la version de celle des
-  // notes l'aurait bloquée tant qu'une ancienne page restait ouverte.
-  var BASES_A_PART = { idees: 'cockpit-idees-mobile', categories: 'cockpit-categories-mobile' };
+  // Les idées, les tickets et ce qui les range (24-12-2026) ont chacun leur base : monter la version de
+  // celle des notes l'aurait bloquée tant qu'une ancienne page restait ouverte.
+  var BASES_A_PART = {
+    idees: 'cockpit-idees-mobile', categories: 'cockpit-categories-mobile',
+    tickets: 'cockpit-tickets-mobile', colonnes: 'cockpit-colonnes-mobile',
+  };
   var Core = global.Core;
   var base = null;
   var basesAPart = {};
@@ -86,14 +89,15 @@
     });
   }
 
-  // Les idées et leurs catégories se lisent, s'écrivent et se marquent comme les notes : `sorte` vaut
-  // 'idees' ou 'categories', et rien pour les notes.
+  // Elles se lisent, s'écrivent et se marquent comme les notes : `sorte` est le nom de leur base ci-dessus,
+  // et rien pour les notes.
 
   // Toutes les notes, corbeille comprise : épinglées, puis les dernières modifiées.
   function listerNotes(sorte) {
     var nom = sorte || 'notes';
     return transaction([nom], 'readonly').then(function (t) {
-      return promesse(t.objectStore(nom).getAll()).then(sorte === 'categories' ? Core.trierCategories : Core.trierNotes);
+      return promesse(t.objectStore(nom).getAll())
+        .then(sorte === 'categories' || sorte === 'colonnes' ? Core.trierCategories : Core.trierNotes);
     });
   }
 
@@ -118,8 +122,13 @@
     notes: { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
     idees: { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
     categories: { etat: 'active', vers: null, transmis_le: '' },
+    tickets: { etat: 'active', transmis_le: '' },
+    colonnes: { etat: 'active', vers: null, famille: null, terminale: false, transmis_le: '' },
   };
-  var INTROUVABLES = { notes: 'Note introuvable.', idees: 'Idée introuvable.', categories: 'Catégorie introuvable.' };
+  var INTROUVABLES = {
+    notes: 'Note introuvable.', idees: 'Idée introuvable.', categories: 'Catégorie introuvable.',
+    tickets: 'Ticket introuvable.', colonnes: 'Colonne introuvable.',
+  };
 
   // La SEULE façon d'écrire une note : lire, changer, dater après la version en place, reposer,
   // en une transaction. `naissance` : ce qu'il faut pour la créer si elle n'existe pas encore.
@@ -133,7 +142,7 @@
       return promesse(magasin.get(uuid)).then(function (note) {
         if (!note && !naissance) throw new Error(INTROUVABLES[nom]);
         var suite = Object.assign({}, NAISSANCES[nom], note || naissance, champs, { uuid: uuid });
-        if (champs.texte !== undefined && !champs.etat && suite.etat === 'corbeille') suite.etat = 'active';
+        if (champs.texte !== undefined && !champs.etat && /^(corbeille|effacee)$/.test(suite.etat)) suite.etat = 'active';
         suite.modifie_le = Core.heureApres(note && note.modifie_le);
         magasin.put(suite);
         return fin.then(function () { return suite; });
@@ -168,6 +177,14 @@
 
   function adopterCategories(recues) {
     return adopter('categories', function (locales) { return Core.fusionnerCategories(locales, recues); });
+  }
+
+  function adopterTickets(recus) {
+    return adopter('tickets', function (locales) { return Core.fusionnerTickets(locales, recus); });
+  }
+
+  function adopterColonnes(recues) {
+    return adopter('colonnes', function (locales) { return Core.fusionnerCategories(locales, recues); });
   }
 
   function adopter(nom, fusion) {
@@ -251,6 +268,8 @@
     adopterNotes: adopterNotes,
     adopterIdees: adopterIdees,
     adopterCategories: adopterCategories,
+    adopterTickets: adopterTickets,
+    adopterColonnes: adopterColonnes,
     enregistrerReferentiel: enregistrerReferentiel,
     lireReferentiel: lireReferentiel,
     enregistrerDernierLot: enregistrerDernierLot,

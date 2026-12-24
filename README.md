@@ -1,7 +1,7 @@
 # `mobile/` — l'application de notes du téléphone
 
-Les notes et les idées du Cockpit sur le téléphone : les mêmes que sur le PC, corrigées des deux
-côtés. Et, en consultation, les projets et les courses. L'application vit **dans ce dépôt** et se
+Les notes, les idées et les tickets du Cockpit sur le téléphone : les mêmes que sur le PC, corrigés des
+deux côtés, avec leurs catégories et leurs colonnes. Et les courses. L'application vit **dans ce dépôt** et se
 publie par **GitHub Pages**. Le pont avec le PC est **un dossier** Google Drive. L'application
 ne parle qu'à **un relais privé**, un petit script qui lit et dépose des fichiers dans ce seul
 dossier, et seulement après avoir collé un code de liaison sur le téléphone. Sans liaison,
@@ -12,11 +12,11 @@ de liaison ne s'écrivent jamais ici : ces fichiers sont publics.
 
 ## Avec la liaison
 
-Une note ou une idée part quand on la referme, quand l'application passe derrière, ou après dix secondes
+Une note, une idée ou un ticket part quand on le referme, quand l'application passe derrière, ou après dix secondes
 sans frappe (ou au retour du réseau). Notes, projets, backlogs et courses du PC arrivent tout
 seuls tant que l'application est ouverte.
 
-Même note ou même idée corrigée des deux côtés : **la plus récente gagne**, selon l'heure de modification.
+Même note, même idée ou même ticket corrigé des deux côtés : **la plus récente gagne**, selon l'heure de modification.
 La version qui perd est gardée par le PC.
 
 ## Sans liaison, ou si le relais tombe
@@ -29,7 +29,7 @@ La version qui perd est gardée par le PC.
    Cockpit le lit tout seul.
 
 Dans l'autre sens, le Cockpit écrit dans le même dossier `notes.json`, `projets.json` (les
-projets à proposer) et `backlogs.json` (l'instantané des backlogs), que tu charges
+projets à proposer) et `backlogs.json` (les tickets, les idées et ce qui les range), que tu charges
 sur le téléphone avec le sélecteur de fichier.
 
 ---
