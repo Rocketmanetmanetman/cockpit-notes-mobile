@@ -16,8 +16,10 @@
   var FORMAT_BACKLOGS = 'cockpit-backlogs';
   var FORMAT_NOTES = 'cockpit-notes';
   var VERSION = 1;
-  // Le lot a sa version à lui : 3 depuis que les notes se corrigent des deux côtés.
+  // Le lot a sa version à lui : 3 depuis que les notes se corrigent des deux côtés, 4 quand il
+  // porte aussi des idées (24-12-2026).
   var VERSION_LOT = 3;
+  var VERSION_LOT_IDEES = 4;
 
   // Trait de séparation inséré DANS le corps de la note (D5). Il voyage avec le texte :
   // le PC le voit tel quel, et le fichier disque le montre comme une ligne de tirets.
@@ -127,8 +129,8 @@
 
   // Construit l'objet conforme au contrat. Il ne recopie QUE les champs du contrat : ce qui
   // sert au téléphone seul (`transmis_le`) ne part jamais.
-  function buildLot(notes, lotUuid, genereLe) {
-    return {
+  function buildLot(notes, lotUuid, genereLe, idees) {
+    var lot = {
       format: FORMAT_LOT,
       version: VERSION_LOT,
       lot: lotUuid,
@@ -148,6 +150,27 @@
           etat: n.etat || 'active',
         };
       }),
+    };
+    if (idees && idees.length > 0) {
+      lot.version = VERSION_LOT_IDEES;
+      lot.idees = idees.map(ideePourLePc);
+    }
+    return lot;
+  }
+
+  function ideePourLePc(n) {
+    var morceaux = ideeDeTexte(n.texte);
+    return {
+      uuid: n.uuid,
+      titre: morceaux.titre,
+      description: morceaux.description,
+      cible: n.cible || null,
+      cible_nom: n.cible_nom || '',
+      categorie_id: typeof n.categorie_id === 'number' ? n.categorie_id : null,
+      coup_de_coeur: n.epinglee === true,
+      etat: n.etat === 'archivee' ? 'de_cote' : n.etat || 'active',
+      modifie_le: n.modifie_le || null,
+      cree_le: n.cree_le || null,
     };
   }
 
@@ -210,6 +233,10 @@
       // actifs, comme au Cockpit. Champ additif — un instantané plus ancien n'en a pas, et
       // l'écran retombe alors sur la colonne RDV propre à chaque projet.
       rdv: Array.isArray(brut.rdv) ? brut.rdv : [],
+      // Les idées vivantes (backlogs), ou `null` : un Cockpit d'avant ne leur donne pas d'identité.
+      idees: genre === 'backlogs' ? ideesDuPc(brut, liste) : null,
+      // Le projet choisi à l'ouverture des idées (projets).
+      projet_idees: brut.projet_idees || null,
     };
   }
 
@@ -251,13 +278,14 @@
 
   // Ce que les notes du PC changent ici. Rend les seules notes à réécrire. À heure égale le PC
   // l'emporte ; une note absente de son fichier n'est JAMAIS touchée.
-  function fusionnerNotes(locales, duPc, corbeille) {
+  function fusionnerNotes(locales, duPc, corbeille, meme) {
+    var pareille = meme || memeNote;
     var ici = {};
     locales.forEach(function (n) { ici[n.uuid] = n; });
     var changees = [];
     function battue(locale, venue) {
       return !locale || (venue.modifie_le >= locale.modifie_le &&
-        (venue.modifie_le !== locale.modifie_le || aEnvoyer(locale) || !memeNote(locale, venue)));
+        (venue.modifie_le !== locale.modifie_le || aEnvoyer(locale) || !pareille(locale, venue)));
     }
     duPc.forEach(function (venue) {
       if (!venue || !venue.uuid || typeof venue.modifie_le !== 'string') return;
@@ -289,6 +317,118 @@
   function memeNote(a, b) {
     return ['texte', 'etat', 'genre', 'cible', 'cible_nom', 'epinglee'].every(function (c) {
       return a[c] === b[c];
+    });
+  }
+
+  // ---- Les idées vivantes (24-12-2026) ----
+  //
+  // Mêmes gestes, même fusion que les notes, et la même forme ici : `texte` porte le titre sur sa
+  // première ligne et la page dessous, `archivee` veut dire « de côté », `epinglee` le coup de
+  // cœur. Seule leur rangée en base est à part.
+
+  function joindreIdee(titre, page) {
+    return titre + '\n' + page;
+  }
+
+  function separerIdee(texte) {
+    var fin = String(texte || '').indexOf('\n');
+    return fin === -1 ? { titre: String(texte || ''), page: '' }
+      : { titre: texte.slice(0, fin), page: texte.slice(fin + 1) };
+  }
+
+  // Ce que le PC en gardera. Une idée a toujours un titre : écrite d'un trait dans la page, ou
+  // dictée, elle prend sa première ligne. Même règle que sur le PC (`vueIdees.ts`).
+  function ideeDeTexte(texte) {
+    var morceaux = separerIdee(texte);
+    var page = morceaux.page.replace(/\s+$/, '');
+    if (morceaux.titre.trim() !== '') return { titre: morceaux.titre.trim(), description: page };
+    var decoupee = decouperNote(page);
+    return decoupee.titre !== '' ? decoupee : { titre: 'Sans titre', description: page };
+  }
+
+  // Le texte d'une idée tel qu'elle se rouvre : avec son titre en place.
+  function texteIdee(texte) {
+    if (noteVide(texte)) return '';
+    var propre = ideeDeTexte(texte);
+    return joindreIdee(propre.titre, propre.description);
+  }
+
+  // Les idées de `backlogs.json`, sous la forme d'ici.
+  function ideesDuPc(brut, projets) {
+    if (!Array.isArray(brut.idees_corbeille)) return null;
+    var idees = [];
+    projets.forEach(function (p) {
+      (categoriesDe(p) || []).forEach(function (c) {
+        [['active', c.idees], ['archivee', c.idees_de_cote]].forEach(function (lot) {
+          (Array.isArray(lot[1]) ? lot[1] : []).forEach(function (i) {
+            if (!i || !i.uuid) return;
+            idees.push({
+              uuid: i.uuid,
+              texte: joindreIdee(String(i.titre || '').replace(/\s*\n\s*/g, ' '), String(i.description || '')),
+              cible: p.cle,
+              cible_nom: p.nom || '',
+              categorie_id: c.id,
+              epinglee: i.coup_de_coeur === true,
+              etat: lot[0],
+              liens: liensPropres(i.liens),
+              modifie_le: i.modifie_le,
+              cree_le: i.cree_le || null,
+            });
+          });
+        });
+      });
+    });
+    return {
+      idees: idees,
+      corbeille: brut.idees_corbeille,
+      effacees: Array.isArray(brut.idees_effacees) ? brut.idees_effacees : [],
+    };
+  }
+
+  // `effacees` : supprimées pour de bon au PC. Elles quittent l'écran quelle que soit leur heure,
+  // sans être purgées d'ici.
+  function fusionnerIdees(locales, recues) {
+    var heures = {};
+    locales.forEach(function (n) { heures[n.uuid] = n.modifie_le; });
+    var effacees = recues.effacees
+      .filter(function (uuid) { return heures[uuid] !== undefined; })
+      .map(function (uuid) { return { uuid: uuid, modifie_le: heures[uuid] }; });
+    return fusionnerNotes(locales, recues.idees, recues.corbeille, memeIdee)
+      .concat(fusionnerNotes(locales, [], effacees));
+  }
+
+  // Celles d'ici dont le PC n'a pas la dernière version, et qu'il va remplacer ou retirer.
+  function perduesIdees(locales, recues) {
+    return perduesSansEnvoi(locales, fusionnerIdees(locales, recues)).concat(locales.filter(function (n) {
+      return aEnvoyer(n) && !noteVide(n.texte) && recues.effacees.indexOf(n.uuid) !== -1;
+    }));
+  }
+
+  // ⚠️ Le PC rend le titre qu'il a tiré de la page : c'est la même idée. La prendre pour une autre
+  // déplacerait la première ligne sous les yeux de celui qui écrit.
+  function memeIdee(a, b) {
+    return texteIdee(a.texte) === texteIdee(b.texte) &&
+      JSON.stringify(a.liens || []) === JSON.stringify(b.liens || []) &&
+      ['etat', 'cible', 'cible_nom', 'categorie_id', 'epinglee'].every(function (c) { return a[c] === b[c]; });
+  }
+
+  // Où une idée neuve se pose : « Vrac », sinon la première. Même choix que le PC.
+  function categorieAccueil(categories) {
+    var siennes = categories || [];
+    var vrac = siennes.filter(function (c) { return String(c.libelle || '').trim().toLowerCase() === 'vrac'; })[0];
+    return vrac || siennes[0] || null;
+  }
+
+  // Les projets de ces notes, avec leur nombre : le nom dans l'ordre, « Sans projet » à la fin.
+  function projetsDe(notes) {
+    var vus = {};
+    notes.forEach(function (n) {
+      var cle = n.cible || 'sans';
+      if (!vus[cle]) vus[cle] = { cle: cle, nom: n.cible ? n.cible_nom || '' : 'Sans projet', compte: 0 };
+      vus[cle].compte += 1;
+    });
+    return Object.keys(vus).map(function (cle) { return vus[cle]; }).sort(function (a, b) {
+      return a.cle === 'sans' ? 1 : b.cle === 'sans' ? -1 : a.nom.localeCompare(b.nom, 'fr');
     });
   }
 
@@ -1572,6 +1712,14 @@
     mettreNoteANiveau: mettreNoteANiveau,
     fusionnerNotes: fusionnerNotes,
     perduesSansEnvoi: perduesSansEnvoi,
+    joindreIdee: joindreIdee,
+    separerIdee: separerIdee,
+    ideeDeTexte: ideeDeTexte,
+    texteIdee: texteIdee,
+    fusionnerIdees: fusionnerIdees,
+    perduesIdees: perduesIdees,
+    categorieAccueil: categorieAccueil,
+    projetsDe: projetsDe,
     trierNotes: trierNotes,
     repartirNotes: repartirNotes,
     apercuCarte: apercuCarte,

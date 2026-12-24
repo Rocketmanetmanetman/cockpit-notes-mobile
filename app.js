@@ -5,9 +5,12 @@
 // après chaque rendu). Toute confirmation passe par une **modale maison**, jamais par un
 // dialogue du navigateur ; une confirmation posée par-dessus un autre calque passe devant.
 //
-// Trois onglets en bas : **Notes** (l'accueil), **Projets** (backlogs et idées, en lecture
-// seule), **Courses**. Par-dessus : une note ouverte, l'état des échanges, la liaison. Une note
-// n'a pas de bouton « Enregistrer » ; seule la fiche d'un ticket ou d'une idée en a un.
+// Quatre onglets en bas : **Notes** (l'accueil), **Idées**, **Projets** (les backlogs, en lecture
+// seule), **Courses**. Par-dessus : une note ou une idée ouverte, l'état des échanges, la liaison.
+// Une note ou une idée n'a pas de bouton « Enregistrer » ; seule la fiche d'un ticket en a un.
+//
+// Les idées (24-12-2026) passent par les mêmes fonctions que les notes : là où les deux diffèrent,
+// `S.sorte` ('notes' ou 'idees') dit laquelle est ouverte, et `S.ecran` laquelle est en liste.
 (function (global) {
   'use strict';
 
@@ -15,18 +18,18 @@
   var Store = global.Store;
 
   var S = {
-    // 'notes', 'backlogs', 'idees', 'courses' ; et par-dessus : 'note', 'echanges', 'liaison'.
+    // 'notes', 'idees', 'backlogs', 'courses' ; et par-dessus : 'note', 'echanges', 'liaison'.
     ecran: 'notes',
-    // Le dernier des deux écrans de l'onglet Projets, et l'écran sous « Échanges ».
-    vueProjets: 'backlogs',
+    // L'onglet sous ce qui est posé par-dessus.
     dessous: 'notes',
     notes: [],
-    recherche: '',
-    // `null` tous les projets, 'sans' les notes sans projet, sinon la clé d'un projet.
-    filtre: null,
-    voirArchives: false,
-    defilementNotes: 0,
-    // ---- La note ouverte ----
+    idees: [],
+    // Recherche, filtres et défilement de chaque liste.
+    vues: { notes: vueVierge(), idees: vueVierge() },
+    // Le projet choisi à l'ouverture des Idées. Il vient du PC, jamais d'ici.
+    projetIdees: null,
+    // ---- La note ou l'idée ouverte ----
+    sorte: 'notes',
     // Son identifiant : une page blanche a déjà le sien, elle n'entre au stockage qu'écrite.
     edition: null,
     // Ce qu'aura une page blanche en naissant : date, projet, épingle.
@@ -40,6 +43,8 @@
     plusLong: '',
     cible: null,
     cibleNom: '',
+    // La catégorie d'une idée ; `null` : celle où le PC range une idée neuve.
+    categorie: null,
     fiche: Core.ficheVierge(),
     ficheDepart: '',
     // La reconnaissance vocale en cours, ou `null`.
@@ -54,10 +59,6 @@
     backlogProjet: null,
     colonneOuverte: null,
     ticket: null,
-    // Écran « Idées » (lecture seule, §4.5) — même patron que les backlogs.
-    ideeProjet: null,
-    categorieOuverte: null,
-    idee: null,
     // Le mini-calendrier de la fiche d'un ticket.
     calendrier: null,
     confirmation: null,
@@ -151,6 +152,21 @@
     minuteurRecherche: null,
   };
 
+  function vueVierge() {
+    return {
+      recherche: '',
+      // `undefined` rien de choisi, `null` tous, 'sans' les notes sans projet, sinon une clé.
+      projet: undefined,
+      // Une recherche cherche partout : elle a son propre choix, et rend l'autre quand on l'efface.
+      projetCherche: null,
+      categorie: null,
+      rangees: false,
+      defilement: 0,
+      // Ce que la liste montre vraiment : une page blanche naît là.
+      montre: { projet: null, categorie: null },
+    };
+  }
+
   function racine() {
     return document.getElementById('app');
   }
@@ -204,12 +220,24 @@
   // ---- Rendu -----------------------------------------------------------------
 
   function nbEnAttente() {
-    return S.notes.filter(Core.aEnvoyer).length;
+    return S.notes.filter(Core.aEnvoyer).length + S.idees.filter(Core.aEnvoyer).length;
+  }
+
+  // « 2 notes », « 1 idée », « 2 notes et 1 idée ».
+  function compter(notes, idees) {
+    var dit = [];
+    if (notes > 0 || !idees) dit.push(notes + (notes === 1 ? ' note' : ' notes'));
+    if (idees > 0) dit.push(idees + (idees === 1 ? ' idée' : ' idées'));
+    return dit.join(' et ');
+  }
+
+  function compterEnAttente() {
+    return compter(S.notes.filter(Core.aEnvoyer).length, S.idees.filter(Core.aEnvoyer).length);
   }
 
   // L'état des échanges en quelques mots, visible de partout.
   function phraseEtat(attente) {
-    var notes = attente === 1 ? '1 note' : attente + ' notes';
+    var notes = compterEnAttente();
     if (!S.liaison) return attente === 0 ? 'Tout est envoyé' : notes + ' à envoyer';
     if (S.echange.echec) {
       return (attente > 0 ? notes + ' en attente · ' : '') +
@@ -219,7 +247,7 @@
     return S.boite.length > 0 ? 'Envoi en cours' : 'À jour avec le PC';
   }
 
-  var TITRES = { notes: 'Notes', backlogs: 'Projets', idees: 'Projets', courses: 'Courses' };
+  var TITRES = { notes: 'Notes', idees: 'Idées', backlogs: 'Projets', courses: 'Courses' };
 
   function classeEtat() {
     return 'etat-echanges' + (nbEnAttente() > 0 || (S.liaison && S.echange.echec) ? ' etat-echanges-actif' : '');
@@ -240,7 +268,7 @@
   function onglets() {
     return (
       '<nav class="onglets">' +
-      [['notes', 'Notes'], [S.vueProjets, 'Projets'], ['courses', 'Courses']]
+      [['notes', 'Notes'], ['idees', 'Idées'], ['backlogs', 'Projets'], ['courses', 'Courses']]
         .map(function (o) {
           return (
             '<button type="button" class="onglet' + (S.ecran === o[0] ? ' onglet-actif' : '') +
@@ -261,10 +289,31 @@
     );
   }
 
-  // -- Écran 1 : les notes ------------------------------------------------------
+  // -- Écrans 1 et 2 : les notes, les idées --------------------------------------
 
+  // La note ouverte, ou l'idée ouverte.
   function noteDe(uuid) {
-    return S.notes.filter(function (n) { return n.uuid === uuid; })[0] || null;
+    return dansLaListe(S.sorte, uuid);
+  }
+
+  function dansLaListe(sorte, uuid) {
+    return S[sorte].filter(function (n) { return n.uuid === uuid; })[0] || null;
+  }
+
+  function categoriesDuProjet(cle) {
+    return Core.categoriesDe(projetBacklog(cle)) || [];
+  }
+
+  function nomCategorie(n) {
+    var c = categoriesDuProjet(n.cible).filter(function (x) { return x.id === n.categorie_id; })[0];
+    return c ? c.libelle : '';
+  }
+
+  // Un projet archivé au PC emporte ses idées. Celle qui n'est pas encore partie se voit toujours.
+  function ideesVisibles() {
+    return S.idees.filter(function (n) {
+      return S.projets.length === 0 || Core.aEnvoyer(n) || S.projets.some(function (p) { return p.cle === n.cible; });
+    });
   }
 
   function couleurProjet(cle) {
@@ -279,13 +328,19 @@
 
   function carteNote(n) {
     var apercu = Core.apercuCarte(n.texte);
+    var ou = n.cible_nom || '';
+    if (S.ecran === 'idees') {
+      ou = [S.vues.idees.montre.projet === null ? ou : '', nomCategorie(n)].filter(Boolean).join(' · ');
+    }
+    var liens = (n.liens || []).length;
     return (
       '<button type="button" class="carte-note" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) +
       '" style="--teinte:' + ech(couleurProjet(n.cible)) + '">' +
       '<span class="carte-titre">' + ech(apercu.titre) + '</span>' +
       (apercu.suite ? '<span class="carte-suite">' + ech(apercu.suite) + '</span>' : '') +
       '<span class="carte-bas">' +
-      (n.cible_nom ? '<span class="carte-projet">' + ech(n.cible_nom) + '</span>' : '') + badgeGenre(n) +
+      (ou ? '<span class="carte-projet">' + ech(ou) + '</span>' : '') + badgeGenre(n) +
+      (liens ? '<span>' + liens + (liens === 1 ? ' lien' : ' liens') + '</span>' : '') +
       (n.epinglee ? '<span class="carte-epingle">Épinglée</span>' : '') + '</span></button>'
     );
   }
@@ -298,58 +353,90 @@
     }).join('') + '</div>';
   }
 
-  function filtresNotes() {
-    var projets = {};
-    S.notes.forEach(function (n) {
-      if (n.etat === 'active' || (n.etat === 'archivee' && S.voirArchives)) {
-        projets[n.cible || 'sans'] = n.cible ? n.cible_nom : 'Sans projet';
-      }
-    });
-    if (S.filtre !== null && !projets[S.filtre]) S.filtre = null;
-    var cles = Object.keys(projets).sort(function (a, b) {
-      return a === 'sans' ? 1 : b === 'sans' ? -1 : projets[a].localeCompare(projets[b], 'fr');
-    });
-    if (cles.length < 2) return '';
-    return '<div class="filtres">' + [null].concat(cles).map(function (cle) {
+  // Une rangée de filtres. Le nombre dit, sans y toucher, ce qui n'est pas affiché.
+  function rangeeFiltres(cle, action, choisi, filtres) {
+    return '<div class="filtres" data-rangee="' + ech(cle) + '">' + filtres.map(function (f) {
       return (
-        '<button type="button" class="pastille' + (S.filtre === cle ? ' pastille-active' : '') +
-        '" data-action="notes-filtre" data-cle="' + ech(cle || '') + '" style="--teinte:' +
-        ech(couleurProjet(cle)) + '">' + ech(cle === null ? 'Tout' : projets[cle]) + '</button>'
+        '<button type="button" class="pastille' + (choisi === f.cle ? ' pastille-active' : '') +
+        '" data-action="' + action + '" data-cle="' + ech(f.cle === null ? '' : f.cle) + '" style="--teinte:' +
+        ech(f.couleur || '#8A8F94') + '">' + ech(f.nom) + ' <span class="pastille-compte">' + f.compte + '</span></button>'
       );
     }).join('') + '</div>';
   }
 
+  var MOTS = {
+    notes: {
+      chercher: 'Chercher dans les notes', aucune: 'Aucune note ici.', rien: 'Rien trouvé dans les notes.',
+      rangees: 'Archivées', cacher: 'Cacher les archivées', dicter: 'Dicter une note', nouvelle: 'Nouvelle note',
+    },
+    idees: {
+      chercher: 'Chercher dans toutes les idées', aucune: 'Aucune idée ici.', rien: 'Rien trouvé dans les idées.',
+      rangees: 'De côté', cacher: 'Cacher celles de côté', dicter: 'Dicter une idée', nouvelle: 'Nouvelle idée',
+    },
+  };
+
   // Tout ce qui change sous le champ de recherche : il se remplace seul, le clavier reste ouvert.
   function listeNotes() {
-    var filtres = filtresNotes();
-    var cherche = S.recherche.trim() !== '';
-    var vues = Core.repartirNotes(Core.trierNotes(S.notes), S.filtre, S.recherche);
-    var archives = vues.archivee.length;
+    var idees = S.ecran === 'idees';
+    var vue = S.vues[S.ecran];
+    var mots = MOTS[S.ecran];
+    var cherche = vue.recherche.trim() !== '';
+    var partout = Core.repartirNotes(Core.trierNotes(idees ? ideesVisibles() : S.notes), null, vue.recherche);
+    var montrees = cherche || vue.rangees ? partout.active.concat(partout.archivee) : partout.active;
+
+    var projets = Core.projetsDe(montrees);
+    var voulu = cherche ? vue.projetCherche : vue.projet !== undefined ? vue.projet : idees ? S.projetIdees : null;
+    // Un projet qui n'a rien ici laisserait une page vide sans rien qui l'explique.
+    var projet = projets.some(function (p) { return p.cle === voulu; }) ? voulu : null;
+    function duProjet(n) { return projet === null || (n.cible || 'sans') === projet; }
+
+    var categories = !idees || projet === null ? [] : categoriesDuProjet(projet).map(function (c) {
+      return {
+        cle: c.id, nom: c.libelle, couleur: c.couleur,
+        compte: montrees.filter(function (n) { return duProjet(n) && n.categorie_id === c.id; }).length,
+      };
+    }).filter(function (c) { return c.compte > 0; });
+    var categorie = categories.some(function (c) { return c.cle === vue.categorie; }) ? vue.categorie : null;
+    vue.montre = { projet: projet, categorie: categorie };
+    function garder(n) { return duProjet(n) && (categorie === null || n.categorie_id === categorie); }
+
+    var actives = partout.active.filter(garder);
+    var rangees = partout.archivee.filter(garder);
     return (
-      filtres +
-      (vues.active.length > 0
-        ? grille(vues.active)
-        : '<p class="notes-vide">' + (cherche ? 'Rien trouvé dans les notes.' : 'Aucune note ici.') + '</p>') +
-      (archives > 0 && !cherche
-        ? '<button type="button" class="bouton bouton-doux" data-action="notes-archives">' +
-          (S.voirArchives ? 'Cacher les archivées' : 'Archivées · ' + archives) + '</button>'
+      (projets.length > 1
+        ? rangeeFiltres(S.ecran, 'notes-filtre', projet, [{ cle: null, nom: 'Tous', compte: montrees.length }]
+          .concat(projets.map(function (p) {
+            return { cle: p.cle, nom: p.nom, couleur: couleurProjet(p.cle), compte: p.compte };
+          })))
         : '') +
-      (archives > 0 && (cherche || S.voirArchives)
-        ? '<h2 class="titre-bloc titre-archives">Archivées</h2>' + grille(vues.archivee)
+      (categories.length > 1
+        ? rangeeFiltres(projet, 'idees-categorie', categorie,
+          [{ cle: null, nom: 'Toutes', compte: montrees.filter(duProjet).length }].concat(categories))
+        : '') +
+      (actives.length > 0
+        ? grille(actives)
+        : '<p class="notes-vide">' + (cherche ? mots.rien : mots.aucune) + '</p>') +
+      (rangees.length > 0 && !cherche
+        ? '<button type="button" class="bouton bouton-doux" data-action="notes-archives">' +
+          (vue.rangees ? mots.cacher : mots.rangees + ' · ' + rangees.length) + '</button>'
+        : '') +
+      (rangees.length > 0 && (cherche || vue.rangees)
+        ? '<h2 class="titre-bloc titre-archives">' + mots.rangees + '</h2>' + grille(rangees)
         : '')
     );
   }
 
   function ecranNotes() {
+    var mots = MOTS[S.ecran];
     return (
-      '<input type="search" class="champ champ-recherche" id="notes-recherche" placeholder="Chercher dans les notes" ' +
-      'autocomplete="off" value="' + ech(S.recherche) + '">' +
+      '<input type="search" class="champ champ-recherche" id="notes-recherche" placeholder="' + mots.chercher + '" ' +
+      'autocomplete="off" value="' + ech(S.vues[S.ecran].recherche) + '">' +
       '<div id="liste-notes">' + listeNotes() + '</div>' +
       (S.pret
         ? '<div class="boutons-flottants">' +
-          '<button type="button" class="flottant flottant-micro" data-action="note-dicter" aria-label="Dicter une note">' +
+          '<button type="button" class="flottant flottant-micro" data-action="note-dicter" aria-label="' + mots.dicter + '">' +
           MICRO + '</button>' +
-          '<button type="button" class="flottant" data-action="note-nouvelle" aria-label="Nouvelle note">+</button>' +
+          '<button type="button" class="flottant" data-action="note-nouvelle" aria-label="' + mots.nouvelle + '">+</button>' +
           '</div>'
         : '')
     );
@@ -360,7 +447,7 @@
     'stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/>' +
     '<path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
 
-  // -- Écran 2 : une note ouverte -------------------------------------------------
+  // -- Une note ouverte, ou une idée -------------------------------------------------
 
   // Le projet sélectionné, tel que l'instantané des backlogs le connaît (colonnes avec
   // leurs ids, catégories d'idées). `null` si l'instantané ne le connaît pas.
@@ -429,7 +516,8 @@
       '<label class="choix-projet" style="--teinte:' + ech(couleurProjet(S.cible)) + '">' +
       '<span class="choix-projet-point" aria-hidden="true"></span>' +
       '<select data-action="note-projet" aria-label="Projet">' +
-      [{ cle: '', nom: 'Sans projet' }].concat(projets).map(function (p) {
+      // Une idée appartient toujours à un projet.
+      (S.sorte === 'idees' && S.cible ? [] : [{ cle: '', nom: 'Sans projet' }]).concat(projets).map(function (p) {
         return '<option value="' + ech(p.cle) + '"' + (p.cle === (S.cible || '') ? ' selected' : '') + '>' +
           ech(p.nom) + '</option>';
       }).join('') +
@@ -437,8 +525,64 @@
     );
   }
 
+  function choixCategorie() {
+    var categories = categoriesDuProjet(S.cible);
+    if (categories.length === 0) return '';
+    var accueil = Core.categorieAccueil(categories);
+    var connue = categories.some(function (c) { return c.id === S.categorie; });
+    var choisie = connue ? S.categorie : accueil.id;
+    return (
+      '<label class="choix-projet" style="--teinte:#8A8F94">' +
+      '<select data-action="idee-categorie" aria-label="Catégorie">' +
+      categories.map(function (c) {
+        return '<option value="' + c.id + '"' + (c.id === choisie ? ' selected' : '') + '>' + ech(c.libelle) + '</option>';
+      }).join('') +
+      '</select></label>'
+    );
+  }
+
+  // Les liens d'une idée se lisent ici ; ils se modifient au PC.
+  function liensIdee(n) {
+    var liens = (n && n.liens) || [];
+    if (liens.length === 0) return '';
+    return '<div class="liens-idee">' + liens.map(function (l) {
+      var nom = ech(l.libelle || l.url);
+      return /^https?:/i.test(l.url)
+        ? '<a href="' + ech(l.url) + '" target="_blank" rel="noopener noreferrer">' + nom + '</a>'
+        : '<span>' + nom + (l.libelle ? ' : ' + ech(l.url) : '') + '</span>';
+    }).join('') + '</div>';
+  }
+
+  function ecranIdee(n) {
+    var epinglee = n ? n.epinglee : S.naissance.epinglee;
+    var active = !n || n.etat === 'active';
+    var morceaux = Core.separerIdee(S.texte);
+    return (
+      barreHaut('<span id="etat-note"></span>', active
+        ? '<button type="button" class="barre-bouton" data-action="note-epingler" aria-pressed="' + !!epinglee + '">' +
+          (epinglee ? 'Épinglée' : 'Épingler') + '</button>'
+        : '<span class="barre-mention">De côté</span>') +
+      '<main class="page-note">' +
+      choixProjet() + choixCategorie() +
+      '<textarea class="titre-idee" id="idee-titre" rows="1" placeholder="Titre" aria-label="Titre">' +
+      ech(morceaux.titre) + '</textarea>' +
+      champRicheHtml('page', 'saisie', morceaux.page, 'Écris ici…', 'saisie-note') +
+      liensIdee(n) +
+      '</main>' +
+      '<div class="actions-note">' +
+      '<button type="button" data-action="note-dicter">Dicter</button>' +
+      (active
+        ? '<button type="button" data-action="note-etat" data-etat="archivee">Mettre de côté</button>'
+        : '<button type="button" data-action="note-etat" data-etat="active">Remettre</button>') +
+      '<button type="button" class="action-danger" data-action="note-etat" data-etat="corbeille">Supprimer</button>' +
+      '</div>' +
+      temoinDictee()
+    );
+  }
+
   function ecranNote() {
     var n = noteDe(S.edition);
+    if (S.sorte === 'idees') return ecranIdee(n);
     if (S.genre !== 'note') return ecranFiche(n);
     var epinglee = n ? n.epinglee : S.naissance.epinglee;
     var active = !n || n.etat === 'active';
@@ -458,7 +602,7 @@
       (typee ? '' :
         '<button type="button" data-action="note-dicter">Dicter</button>' +
         '<button type="button" data-action="note-fiche" data-genre="ticket">Ticket</button>' +
-        '<button type="button" data-action="note-fiche" data-genre="idee">Idée</button>') +
+        '<button type="button" data-action="note-en-idee">Idée</button>') +
       (active
         ? '<button type="button" data-action="note-etat" data-etat="archivee">Archiver</button>'
         : '<button type="button" data-action="note-etat" data-etat="active">Remettre</button>') +
@@ -513,8 +657,8 @@
   }
 
   // `cible` dit OÙ le texte est rangé dans l'état : « description » (fiche d'un ticket ou
-  // d'une idée) ou « texte » (saisie libre). C'est le seul écart entre les deux champs —
-  // le moteur, les outils et les gestes sont rigoureusement les mêmes.
+  // d'une idée), « texte » (une note) ou « page » (une idée, sous son titre). C'est le seul
+  // écart entre les champs — le moteur, les outils et les gestes sont rigoureusement les mêmes.
   function champRicheHtml(cible, id, valeur, invite, classe) {
     if (cible === undefined) {
       cible = 'description';
@@ -725,11 +869,11 @@
       'dossier Google Drive du Cockpit.</p>' +
       '<button type="button" class="bouton bouton-fort" data-action="envoyer"' +
       (attente === 0 ? ' disabled' : '') + '>' +
-      (attente === 0 ? 'Rien à envoyer' : 'Envoyer ' + attente + (attente === 1 ? ' note' : ' notes') +
+      (attente === 0 ? 'Rien à envoyer' : 'Envoyer ' + compterEnAttente() +
         (S.liaison ? ' par fichier' : '')) +
       '</button>' +
       '<button type="button" class="bouton bouton-doux" data-action="tout-renvoyer"' +
-      (S.notes.length === 0 ? ' disabled' : '') + '>Tout renvoyer (réparation)</button>' +
+      (S.notes.length + S.idees.length === 0 ? ' disabled' : '') + '>Tout renvoyer (réparation)</button>' +
       (S.dernierLot
         ? '<p class="indicateur dernier-lot">Dernier fichier : <span class="depot-fichier">' +
           ech(S.dernierLot.nom) + '</span></p>' +
@@ -741,7 +885,7 @@
       '<h2 class="titre-bloc">Fichiers reçus du PC</h2>' +
       '<p class="indicateur">Projets : ' +
       (S.projetsGenereLe ? 'à jour du ' + Core.horodatageFr(S.projetsGenereLe) : '<strong>jamais reçus</strong>') + '</p>' +
-      '<p class="indicateur">Backlogs : ' +
+      '<p class="indicateur">Backlogs et idées : ' +
       (S.backlogsGenereLe ? 'à jour du ' + Core.horodatageFr(S.backlogsGenereLe) : '<strong>jamais reçus</strong>') + '</p>' +
       '<button type="button" class="bouton ' +
       (S.projets.length === 0 ? 'bouton-fort' : 'bouton-doux') +
@@ -826,7 +970,7 @@
       (etat.cle === 'ok'
         ? '<p class="explication">' +
           (nbAttente > 0
-            ? 'Un rappel « ' + nbAttente + ' note' + (nbAttente > 1 ? 's' : '') +
+            ? 'Un rappel « ' + compterEnAttente() +
               ' à envoyer » doit être présent dans la barre du téléphone.'
             : 'Rien en attente : aucune notification à afficher.') +
           '</p>'
@@ -837,18 +981,6 @@
       '<p class="explication">Le rappel se pose quand l\'application est ouverte, puis reste ' +
       'dans la barre jusqu\'à l\'envoi.</p>' +
       '</section>'
-    );
-  }
-
-  // L'onglet Projets a deux écrans, inchangés : le choix se fait en haut.
-  function choixProjets() {
-    return (
-      '<div class="segments segments-projets">' +
-      [['backlogs', 'Backlogs'], ['idees', 'Idées']].map(function (o) {
-        return '<button type="button" class="segment' + (S.ecran === o[0] ? ' segment-actif' : '') +
-          '" data-action="onglet" data-cible="' + o[0] + '">' + o[1] + '</button>';
-      }).join('') +
-      '</div>'
     );
   }
 
@@ -974,132 +1106,6 @@
     return (t.date_nature === 'rdv' ? 'RDV ' : '') + jour + heure;
   }
 
-  function libelleMaturite(m) {
-    return m === 'creuser' ? 'à creuser' : m === 'mure' ? 'mûre' : 'brut';
-  }
-
-  // -- Écran 4 : le Tableau à idées, en lecture seule (SPEC notes typées §4.5) --
-  // Même patron que les backlogs : projets → catégories → cartes, même instantané
-  // (`backlogs.json`), même date, même avertissement de fraîcheur (D16 de la spec
-  // d'origine), même bouton Rafraîchir.
-  function ecranIdees() {
-    var bandeau =
-      '<div class="bandeau-fraicheur">' +
-      '<p class="bandeau-titre">' + (S.liaison ? 'Se met à jour tout seul' : 'Rafraîchis pour voir l\'état à jour') + '</p>' +
-      '<p class="bandeau-detail">' +
-      (S.backlogsGenereLe
-        ? 'dernier instantané du ' + Core.horodatageFr(S.backlogsGenereLe)
-        : 'aucun instantané reçu') +
-      '</p>' +
-      (S.liaison
-        ? boutonEchanger('Rafraîchir')
-        : '<button type="button" class="bouton bouton-fort" data-action="importer-ref">Rafraîchir</button>') +
-      '</div>';
-
-    if (S.backlogs.length === 0) {
-      return (
-        bandeau +
-        '<section class="bloc">' +
-        '<p class="explication">Aucun instantané n\'a encore été reçu. Sur le PC, ouvre les ' +
-        'Réglages du Cockpit, section « Notes du téléphone », et clique « Pousser ' +
-        'maintenant » : le fichier <code>backlogs.json</code> apparaît dans le dossier Drive. ' +
-        'Charge-le ici avec le bouton Rafraîchir.</p>' +
-        '</section>'
-      );
-    }
-
-    // Instantané d'AVANT la tranche : les idées n'y sont pas (§4.6).
-    var enrichi = S.backlogs.some(function (p) { return Array.isArray(p.categories); });
-    if (!enrichi) {
-      return (
-        bandeau +
-        '<section class="bloc">' +
-        '<p class="explication">Cet instantané date d\'avant les idées. Sur le PC : ' +
-        '« Pousser maintenant », puis recharge <code>backlogs.json</code> ici.</p>' +
-        '</section>'
-      );
-    }
-
-    if (S.ideeProjet === null) {
-      return (
-        bandeau +
-        '<section class="bloc">' +
-        '<h2 class="titre-bloc">Projets</h2>' +
-        S.backlogs
-          .map(function (p) {
-            var categories = Core.categoriesDe(p) || [];
-            var nb = categories.reduce(function (t, c) { return t + (c.idees || []).length; }, 0);
-            return (
-              '<button type="button" class="ligne-projet" data-action="idees-projet" data-cle="' +
-              ech(p.cle) + '" style="--teinte:' + ech(p.couleur || '#8A8F94') + '">' +
-              '<span class="ligne-projet-nom">' + ech(p.nom) + '</span>' +
-              '<span class="ligne-projet-compte">' + nb + '</span>' +
-              '</button>'
-            );
-          })
-          .join('') +
-        '</section>'
-      );
-    }
-
-    var projet = S.backlogs.filter(function (p) { return p.cle === S.ideeProjet; })[0];
-    if (!projet) {
-      S.ideeProjet = null;
-      return ecranIdees();
-    }
-    var categories = Core.categoriesDe(projet) || [];
-    return (
-      bandeau +
-      '<section class="bloc">' +
-      '<button type="button" class="bouton bouton-doux" data-action="idees-retour">← Tous les projets</button>' +
-      '<h2 class="titre-bloc titre-projet" style="--teinte:' + ech(projet.couleur || '#8A8F94') + '">' +
-      ech(projet.nom) + '</h2>' +
-      (categories.length === 0
-        ? '<p class="explication">Ce projet n\'a pas encore de catégorie d\'idées.</p>'
-        : categories
-            .map(function (categorie, index) {
-              var ouverte = S.categorieOuverte === index;
-              var idees = categorie.idees || [];
-              return (
-                '<div class="colonne">' +
-                '<button type="button" class="colonne-entete" data-action="idees-categorie" data-index="' + index + '"' +
-                ' style="--teinte:' + ech(categorie.couleur || '#8A8F94') + '">' +
-                '<span class="colonne-nom">' + ech(categorie.libelle) +
-                (categorie.famille ? ' <span class="colonne-portee">' + ech(categorie.famille) + '</span>' : '') +
-                '</span>' +
-                '<span class="colonne-compte">' + idees.length + '</span>' +
-                '<span class="colonne-fleche">' + (ouverte ? '▾' : '▸') + '</span>' +
-                '</button>' +
-                (ouverte
-                  ? '<div class="colonne-tickets">' +
-                    (idees.length === 0
-                      ? '<p class="explication">Catégorie vide.</p>'
-                      : idees
-                          .map(function (idee, i) {
-                            return (
-                              '<button type="button" class="ticket" data-action="idees-carte"' +
-                              ' data-categorie="' + index + '" data-index="' + i + '">' +
-                              '<span class="ticket-titre">' +
-                              (idee.coup_de_coeur ? '<span class="idee-coeur">★</span> ' : '') +
-                              ech(idee.titre) + '</span>' +
-                              '<span class="ticket-bas">' +
-                              '<span class="idee-maturite idee-maturite-' + ech(idee.maturite || 'brut') + '">' +
-                              libelleMaturite(idee.maturite) + '</span>' +
-                              '</span>' +
-                              '</button>'
-                            );
-                          })
-                          .join('')) +
-                    '</div>'
-                  : '') +
-                '</div>'
-              );
-            })
-            .join('')) +
-      '</section>'
-    );
-  }
-
   // -- Calques : calendrier, confirmation, détail d'un ticket, message --
   function calques() {
     var sortie = '';
@@ -1152,26 +1158,6 @@
         '</div></div>';
     }
 
-    // Détail d'une idée (§4.5) — même feuille que le détail d'un ticket, lecture seule.
-    if (S.idee) {
-      sortie +=
-        '<div class="calque" data-action="fermer-idee">' +
-        '<div class="feuille" data-stop="1">' +
-        '<p class="ticket-colonne">' + ech(S.idee.categorie) +
-        (S.idee.famille ? ' · ' + ech(S.idee.famille) : '') + '</p>' +
-        '<h3 class="ticket-detail-titre">' +
-        (S.idee.coup_de_coeur ? '<span class="idee-coeur">★</span> ' : '') +
-        ech(S.idee.titre) + '</h3>' +
-        '<p class="idee-maturite idee-maturite-' + ech(S.idee.maturite || 'brut') + '">' +
-        'Maturité : ' + libelleMaturite(S.idee.maturite) + '</p>' +
-        (S.idee.description
-          ? '<div class="ticket-detail-description tr-rendu">' + Core.htmlTexteRiche(S.idee.description) + '</div>'
-          : '<p class="explication">Pas de description.</p>') +
-        '<p class="explication">Lecture seule : le téléphone ne modifie jamais le Tableau à idées.</p>' +
-        '<button type="button" class="bouton bouton-doux" data-action="fermer-idee">Fermer</button>' +
-        '</div></div>';
-    }
-
     // Accompagnement du dépôt (§5.4 : « affiche le rappel de le déposer dans le dossier
     // Drive »). Le transport est MANUEL : un message fugace ne suffit pas, ce panneau
     // reste jusqu'à ce que Julien le ferme, et il rappelle le nom exact du fichier.
@@ -1187,7 +1173,7 @@
         '<h3 class="feuille-titre">' +
         (courses
           ? 'Envoyé au PC — ' + S.depot.nb + (S.depot.nb === 1 ? ' coche' : ' coches')
-          : S.depot.nb + (S.depot.nb === 1 ? ' note envoyée' : ' notes envoyées')) +
+          : S.depot.dit + ' : fichier prêt') +
         '</h3>' +
         '<p class="explication">Le fichier est dans tes <strong>Téléchargements</strong> :</p>' +
         '<p class="depot-fichier">' + ech(S.depot.nom) + '</p>' +
@@ -1247,18 +1233,26 @@
     racine().innerHTML = (dessus !== null
       ? dessus
       : entete() + '<main class="contenu contenu-onglet">' +
-        (S.ecran === 'notes' ? ecranNotes()
-          : S.ecran === 'courses' ? ecranCourses()
-            : choixProjets() + (S.ecran === 'idees' ? ecranIdees() : ecranBacklogs())) +
+        (S.vues[S.ecran] ? ecranNotes() : S.ecran === 'courses' ? ecranCourses() : ecranBacklogs()) +
         '</main>' + onglets()) + calques();
     defilementFiltres(filtres);
     window.scrollTo(0, defilement);
   }
 
+  // Où en est chaque rangée de filtres. À remettre après un redessin ; une rangée qui apparaît se
+  // place sur le filtre choisi, qui serait sinon hors de l'écran.
   function defilementFiltres(remettre) {
-    var filtres = racine().querySelector('.filtres');
-    if (filtres && remettre) filtres.scrollLeft = remettre;
-    return filtres ? filtres.scrollLeft : 0;
+    var positions = {};
+    racine().querySelectorAll('.filtres').forEach(function (rangee) {
+      var cle = rangee.dataset.rangee;
+      var choisie = rangee.querySelector('.pastille-active');
+      if (remettre) {
+        rangee.scrollLeft = remettre[cle] !== undefined ? remettre[cle]
+          : choisie ? choisie.offsetLeft - rangee.offsetLeft - 16 : 0;
+      }
+      positions[cle] = rangee.scrollLeft;
+    });
+    return positions;
   }
 
   // La liste seule : le champ de recherche garde son curseur et le clavier reste ouvert.
@@ -2031,12 +2025,20 @@
     return document.querySelector('.champ-riche-js');
   }
 
-  // Range le texte là où l'écran courant l'attend. C'est le SEUL endroit qui connaît la
-  // différence entre les deux champs.
+  // Range le texte là où l'écran courant l'attend, et l'y relit (`valeurRiche`). Ce sont les
+  // SEULS endroits qui connaissent la différence entre les champs.
+  function valeurRiche(champ) {
+    return champ.dataset.cible === 'texte' ? S.texte
+      : champ.dataset.cible === 'page' ? Core.separerIdee(S.texte).page : S.fiche.description;
+  }
+
   function rangerTexteRiche(champ, texte) {
     arreterDictee();
     if (champ.dataset.cible === 'texte') {
       S.texte = texte;
+      garderBientot();
+    } else if (champ.dataset.cible === 'page') {
+      S.texte = Core.joindreIdee(Core.separerIdee(S.texte).titre, texte);
       garderBientot();
     } else {
       S.fiche.description = texte;
@@ -2277,7 +2279,7 @@
     // ⚠️ Comparé au même texte passé par le même champ : la relecture arrondit une espace ou une
     // puce, et la seule ouverture d'une note l'aurait datée de maintenant, devant celle du PC.
     var temoin = document.createElement('div');
-    temoin.innerHTML = Core.htmlTexteRiche(riche.dataset.cible === 'texte' ? S.texte : S.fiche.description);
+    temoin.innerHTML = Core.htmlTexteRiche(valeurRiche(riche));
     if (lu !== Core.ecrireModeleRiche(lireRiche(temoin, null).lignes)) rangerTexteRiche(riche, lu);
   }
 
@@ -2306,7 +2308,7 @@
   function refermer() {
     S.ecran = S.dessous;
     render();
-    window.scrollTo(0, S.ecran === 'notes' ? S.defilementNotes : 0);
+    window.scrollTo(0, S.vues[S.ecran] ? S.vues[S.ecran].defilement : 0);
     if (history.state && history.state.dessus) {
       retourVoulu = true;
       history.back();
@@ -2349,16 +2351,24 @@
   var ecritures = 0;
 
   function ouvrirNote(note) {
-    if (S.ecran === 'notes') S.defilementNotes = window.scrollY;
-    var projet = S.projets.filter(function (p) { return p.cle === S.filtre; })[0];
+    if (!estDessus()) S.sorte = S.ecran === 'idees' ? 'idees' : 'notes';
+    if (S.vues[S.ecran]) S.vues[S.ecran].defilement = window.scrollY;
+    var idee = S.sorte === 'idees';
+    // Une page blanche ouverte depuis un projet filtré naît dans ce projet, et une idée dans la
+    // catégorie filtrée. Sans filtre, une idée va dans le projet par défaut.
+    var montre = S.vues[S.sorte].montre;
+    var projet = projetConnu(montre.projet) || (idee ? projetDesIdees() : null);
     S.edition = note ? note.uuid : Core.uuid();
-    S.texte = S.garde = S.plusLong = note ? note.texte : '';
-    // Une page blanche ouverte depuis un projet filtré naît dans ce projet.
+    S.texte = S.garde = S.plusLong = !note ? '' : idee ? Core.texteIdee(note.texte) : note.texte;
     S.cible = note ? note.cible || null : projet ? projet.cle : null;
     S.cibleNom = note ? note.cible_nom || '' : projet ? projet.nom : '';
+    var accueil = idee && !note ? Core.categorieAccueil(categoriesDuProjet(S.cible)) : null;
+    S.categorie = note ? note.categorie_id : montre.categorie !== null ? montre.categorie : accueil && accueil.id;
     S.naissance = {
-      date: Core.dateISO(), cree_le: Core.horodatage(), epinglee: false, cible: S.cible, cible_nom: S.cibleNom,
+      date: Core.dateISO(), cree_le: idee ? new Date().toISOString() : Core.horodatage(),
+      epinglee: false, cible: S.cible, cible_nom: S.cibleNom,
     };
+    if (idee) S.naissance.categorie_id = S.categorie;
     S.genre = 'note';
     derniereFrappe = 0;
     // L'échec d'une note d'avant ne dit rien de celle-ci.
@@ -2369,6 +2379,15 @@
     } else {
       poserDessus('note');
     }
+  }
+
+  function projetConnu(cle) {
+    return S.projets.filter(function (p) { return p.cle === cle; })[0] || null;
+  }
+
+  // Le projet d'une idée qui n'en a pas encore.
+  function projetDesIdees() {
+    return projetConnu(S.projetIdees) || S.projets[0] || null;
   }
 
   function poserEtatNote(texte) {
@@ -2395,14 +2414,15 @@
     var uuid = S.edition;
     var texte = S.texte;
     var naissance = S.naissance;
+    var sorte = S.sorte;
     S.garde = texte;
     Store.demanderPersistance();
     ecritures += 1;
     fileNote = fileNote
-      .then(function () { return Store.ecrireNote(uuid, { texte: texte }, naissance); })
+      .then(function () { return Store.ecrireNote(uuid, { texte: texte }, naissance, sorte); })
       .then(function (note) {
         ecritures -= 1;
-        retenir(note);
+        retenir(note, sorte);
         if (S.edition === uuid && S.texte === texte) poserEtatNote('Enregistrée');
         return true;
       }, function (e) {
@@ -2415,22 +2435,34 @@
     return fileNote;
   }
 
-  function retenir(note) {
-    S.notes = S.notes.filter(function (n) { return n.uuid !== note.uuid; }).concat(note);
+  function retenir(note, sorte) {
+    S[sorte] = S[sorte].filter(function (n) { return n.uuid !== note.uuid; }).concat(note);
   }
 
   function relireNotes() {
-    return Store.listerNotes().then(function (notes) { S.notes = notes; });
+    return Store.listerNotes().then(function (notes) {
+      S.notes = notes;
+      // Des idées illisibles n'empêchent jamais de lire et d'envoyer les notes.
+      return Store.listerNotes('idees').catch(function () { return S.idees; });
+    }).then(function (idees) { S.idees = idees; });
   }
 
   // Un geste sur la note : après la frappe en attente, et tout de suite au stockage.
   function gesteNote(champs) {
     var uuid = S.edition;
     var naissance = S.naissance;
+    var sorte = S.sorte;
+    ecritures += 1;
     return garderNote().then(function (garde) {
-      if (!garde) throw new Error('le texte de la note n\'a pas pu l\'être non plus');
-      return Store.ecrireNote(uuid, champs, naissance);
-    }).then(retenir);
+      if (!garde) throw new Error('le texte n\'a pas pu l\'être non plus');
+      return Store.ecrireNote(uuid, champs, naissance, sorte);
+    }).then(function (note) {
+      ecritures -= 1;
+      retenir(note, sorte);
+    }, function (e) {
+      ecritures -= 1;
+      throw e;
+    });
   }
 
   function epinglerNote() {
@@ -2454,12 +2486,23 @@
     }
     S.cible = projet ? cle : null;
     S.cibleNom = projet ? projet.nom : '';
-    S.naissance.cible = S.cible;
-    S.naissance.cible_nom = S.cibleNom;
-    if (S.genre === 'note' && noteDe(S.edition)) {
-      gesteNote({ cible: S.cible, cible_nom: S.cibleNom }).catch(signalerSouci);
+    var champs = { cible: S.cible, cible_nom: S.cibleNom };
+    if (S.sorte === 'idees') {
+      var accueil = Core.categorieAccueil(categoriesDuProjet(S.cible));
+      champs.categorie_id = S.categorie = accueil ? accueil.id : null;
     }
+    placer(champs);
     render();
+  }
+
+  function changerCategorie(id) {
+    S.categorie = id;
+    placer({ categorie_id: id });
+  }
+
+  function placer(champs) {
+    Object.assign(S.naissance, champs);
+    if (S.genre === 'note' && noteDe(S.edition)) gesteNote(champs).catch(signalerSouci);
   }
 
   function signalerSouci(e) {
@@ -2467,7 +2510,10 @@
   }
 
   // Une note supprimée, archivée ou ressortie se referme, avec le geste inverse à portée.
-  var DITS = { corbeille: 'Note supprimée.', archivee: 'Note archivée.', active: 'Note remise dans les notes.' };
+  var DITS = {
+    notes: { corbeille: 'Note supprimée.', archivee: 'Note archivée.', active: 'Note remise dans les notes.' },
+    idees: { corbeille: 'Idée supprimée.', archivee: 'Idée mise de côté.', active: 'Idée remise dans les idées.' },
+  };
 
   function changerEtat(etat, dit) {
     arreterDictee();
@@ -2479,6 +2525,7 @@
       return Promise.resolve();
     }
     var uuid = S.edition;
+    var sorte = S.sorte;
     var note = noteDe(uuid);
     // Rien n'a encore été écrit : il n'y a rien à ranger.
     if (!note && Core.noteVide(S.texte)) return Promise.resolve(quitterNote());
@@ -2492,10 +2539,11 @@
     }
     return gesteNote(champs).then(function () {
       quitterNote();
-      signaler(dit || DITS[etat], '', function () {
+      signaler(dit || DITS[sorte][etat], '', function () {
         Store.ecrireNote(uuid, {
           etat: avant, genre: note ? note.genre : 'note', charge: note ? note.charge : null,
-        }).then(retenir).then(function () {
+        }, null, sorte).then(function (n) {
+          retenir(n, sorte);
           repeindreListe();
           rafraichirEtat();
           echanger();
@@ -2509,7 +2557,7 @@
     lireSaisie();
     var fin = Core.noteVide(S.texte)
       // Une création peut être encore en route : on l'attend pour savoir s'il y a une note.
-      ? fileNote.then(function () { return changerEtat('corbeille', 'Note vidée : supprimée.'); })
+      ? fileNote.then(function () { return changerEtat('corbeille', S.sorte === 'idees' ? 'Idée vidée : supprimée.' : 'Note vidée : supprimée.'); })
       : garderNote().then(function (garde) {
         if (!garde) throw new Error('ton texte est toujours là, copie-le avant de fermer.');
         quitterNote();
@@ -2538,7 +2586,83 @@
     echanger();
   }
 
-  // ---- La fiche d'un ticket ou d'une idée ----
+  // Une note devient une idée : l'idée naît, s'ouvre pour qu'on voie où elle est rangée, et la note
+  // part aux archives. Dans cet ordre : un échec en route laisse deux textes, jamais aucun.
+  var conversion = false;
+  function noteEnIdee() {
+    if (conversion) return;
+    arreterDictee();
+    lireSaisie();
+    var depart = S.edition;
+    var projet = projetConnu(S.cible) || projetDesIdees();
+    var accueil = projet ? Core.categorieAccueil(categoriesDuProjet(projet.cle)) : null;
+    var naissance = {
+      date: Core.dateISO(), cree_le: new Date().toISOString(), epinglee: false,
+      cible: projet ? projet.cle : null, cible_nom: projet ? projet.nom : '', categorie_id: accueil ? accueil.id : null,
+    };
+    var neuve = Core.uuid();
+    if (Core.noteVide(S.texte) && !noteDe(depart)) {
+      // Une page encore blanche : c'est une idée qu'on voulait écrire.
+      ouvrirIdee({ uuid: neuve, texte: '', cible: naissance.cible, cible_nom: naissance.cible_nom, categorie_id: naissance.categorie_id });
+      S.naissance = naissance;
+      document.getElementById('idee-titre').focus();
+      return;
+    }
+    if (Core.noteVide(S.texte)) {
+      signalerErreur('Écris d\'abord ton idée.');
+      return;
+    }
+    conversion = true;
+    garderNote().then(function (garde) {
+      if (!garde) return null;
+      var morceaux = Core.decouperNote(S.texte);
+      var avant = noteDe(depart).etat;
+      naissance.epinglee = noteDe(depart).epinglee === true;
+      return Store.ecrireNote(neuve, { texte: Core.joindreIdee(morceaux.titre, morceaux.description) }, naissance, 'idees')
+        .then(function (idee) {
+          retenir(idee, 'idees');
+          return Store.ecrireNote(depart, { etat: 'archivee' }, null, 'notes').then(function (note) {
+            retenir(note, 'notes');
+            // Partie voir ailleurs entre-temps : l'idée existe, elle ne s'ouvre pas d'elle-même.
+            if (S.ecran === 'note' && S.edition === depart) ouvrirIdee(idee);
+            else repeindreListe();
+            echanger();
+            signaler('Idée créée' + (idee.cible_nom ? ' dans ' + idee.cible_nom : '') + '.', '', function () {
+              defaireIdee(neuve, depart, avant);
+            });
+          });
+        });
+    }).catch(signalerSouci).then(function () { conversion = false; });
+  }
+
+  function ouvrirIdee(idee) {
+    S.sorte = 'idees';
+    S.dessous = 'idees';
+    ouvrirNote(idee);
+  }
+
+  function defaireIdee(neuve, depart, avant) {
+    arreterDictee();
+    garderNote().then(function () {
+      return Store.ecrireNote(depart, { etat: avant }, null, 'notes');
+    }).then(function (note) {
+      retenir(note, 'notes');
+      return Store.ecrireNote(neuve, { etat: 'corbeille' }, null, 'idees');
+    }).then(function (idee) {
+      retenir(idee, 'idees');
+      if (S.ecran === 'note' && S.edition === neuve) {
+        S.sorte = 'notes';
+        S.dessous = 'notes';
+        ouvrirNote(noteDe(depart));
+      } else {
+        repeindreListe();
+      }
+      rafraichirEtat();
+      echanger();
+    }).catch(signalerSouci);
+  }
+
+  // ---- La fiche d'un ticket (ou d'une idée d'avant le 24-12-2026) ----
 
   function ouvrirFiche(genre, fiche) {
     S.genre = genre;
@@ -2613,7 +2737,7 @@
       cible_nom: S.cibleNom,
       etat: 'active',
     }, S.naissance).then(function (note) {
-      retenir(note);
+      retenir(note, 'notes');
       quitterNote();
       signalerSucces((ticket ? 'Ticket enregistré' : 'Idée enregistrée') +
         (S.liaison ? ' — en route vers le PC.' : ' — à envoyer au PC.'));
@@ -2628,7 +2752,7 @@
     if (!Core.noteVide(texte)) champs.texte = texte;
     Store.ecrireNote(S.edition, champs)
       .then(function (note) {
-        retenir(note);
+        retenir(note, 'notes');
         S.genre = 'note';
         S.fiche = Core.ficheVierge();
         enregistrerBrouillon();
@@ -2645,22 +2769,45 @@
     lireSaisie();
     if (!note || S.texte !== S.garde) return;
     if (note.etat === 'corbeille') {
+      var idee = S.sorte === 'idees';
       quitterNote();
-      signaler('Cette note vient d\'être supprimée sur le PC.');
+      signaler(idee ? 'Cette idée vient d\'être retirée sur le PC.' : 'Cette note vient d\'être supprimée sur le PC.');
       return;
     }
-    var change = note.texte !== S.texte;
-    S.texte = S.garde = S.plusLong = note.texte;
+    // Une idée écrite sans titre en a un au PC : ici, l'écran reste comme on l'a tapée.
+    var texte = S.sorte !== 'idees' ? note.texte
+      : Core.texteIdee(note.texte) === Core.texteIdee(S.texte) ? S.texte : Core.texteIdee(note.texte);
+    var change = texte !== S.texte;
+    S.texte = S.garde = S.plusLong = texte;
     S.cible = note.cible || null;
     S.cibleNom = note.cible_nom || '';
-    if (!champActif() || Core.noteTypee(note)) {
-      render();
-    } else if (change) {
-      // Clavier ouvert : le champ se repeint seul, curseur à sa place.
-      var ou = etatRiche();
-      var lignes = Core.lireModeleRiche(note.texte);
-      peindreRiche(lignes, Core.bornerRiche(lignes, ou.debut), Core.bornerRiche(lignes, ou.fin));
+    S.categorie = note.categorie_id;
+    if (!champActif() || Core.noteTypee(note)) render();
+    else if (change) repeindreTexte();
+  }
+
+  // Clavier ouvert : les champs se repeignent seuls, curseur à sa place.
+  function repeindreTexte() {
+    var champ = champRiche();
+    var titre = document.getElementById('idee-titre');
+    if (titre) {
+      var curseur = titre.selectionStart;
+      titre.value = Core.separerIdee(S.texte).titre;
+      if (document.activeElement === titre) titre.setSelectionRange(curseur, curseur);
     }
+    var lignes = Core.lireModeleRiche(valeurRiche(champ));
+    if (document.activeElement === champ) {
+      var ou = etatRiche();
+      peindreRiche(lignes, Core.bornerRiche(lignes, ou.debut), Core.bornerRiche(lignes, ou.fin));
+    } else {
+      poserRiche(champ);
+    }
+  }
+
+  // Le texte dans le champ, sans toucher au curseur.
+  function poserRiche(champ) {
+    champ.innerHTML = Core.htmlTexteRiche(valeurRiche(champ));
+    champ.classList.toggle('saisie-riche-vide', valeurRiche(champ) === '');
   }
 
   // ---- La dictée (23-12-2026) ----------------------------------------------------
@@ -2681,7 +2828,8 @@
       dicteeRatee('');
       return;
     }
-    var avant = S.texte;
+    var idee = S.sorte === 'idees';
+    var avant = idee ? Core.separerIdee(S.texte).page : S.texte;
     var entendu = false;
     var souci = '';
     var r = new Reconnaissance();
@@ -2691,12 +2839,10 @@
     r.onresult = function (e) {
       if (S.dictee !== r) return;
       entendu = true;
-      S.texte = Core.ajouterDicte(avant, Core.texteDicte(e.results));
+      var dit = Core.ajouterDicte(avant, Core.texteDicte(e.results));
+      S.texte = idee ? Core.joindreIdee(Core.separerIdee(S.texte).titre, dit) : dit;
       garderBientot();
-      var champ = champRiche();
-      if (!champ) return;
-      champ.innerHTML = Core.htmlTexteRiche(S.texte);
-      champ.classList.toggle('saisie-riche-vide', S.texte === '');
+      if (champRiche()) poserRiche(champRiche());
     };
     r.onerror = function (e) { souci = e.error || 'inconnu'; };
     r.onend = function () {
@@ -2760,9 +2906,7 @@
         }
         return enregistrement
           .showNotification('Notes Cockpit', {
-            body: nb === 1
-              ? "1 note attend d'être envoyée au PC."
-              : nb + " notes attendent d'être envoyées au PC.",
+            body: compterEnAttente() + ' à envoyer au PC.',
             tag: 'cockpit-notes-a-envoyer',
             icon: './icon.svg',
             badge: './icon.svg',
@@ -2846,32 +2990,36 @@
   // le lot se construisait après deux lectures d'IndexedDB, et le téléchargement partait
   // trop tard pour que le navigateur l'autorise encore.
   function preparerEnvoi(portee) {
-    Store.listerNotes()
-      .then(function (notes) {
-        if (portee !== 'tout') notes = notes.filter(Core.aEnvoyer);
-        if (notes.length === 0) {
+    Promise.all([Store.listerNotes(), Store.listerNotes('idees')])
+      .then(function (listes) {
+        var notes = portee === 'tout' ? listes[0] : listes[0].filter(Core.aEnvoyer);
+        var idees = portee === 'tout' ? listes[1] : listes[1].filter(Core.aEnvoyer);
+        var nb = notes.length + idees.length;
+        var dit = compter(notes.length, idees.length);
+        if (nb === 0) {
           signaler('Rien à envoyer.');
           return;
         }
         var maintenant = new Date();
         var lotUuid = Core.uuid();
-        var lot = Core.buildLot(notes, lotUuid, Core.horodatage(maintenant));
+        var lot = Core.buildLot(notes, lotUuid, Core.horodatage(maintenant), idees);
         S.lotPret = {
           nom: Core.lotFilename(lotUuid, maintenant),
           json: Core.lotJson(lot),
           notes: notes,
+          idees: idees,
           envoye_le: Core.horodatage(maintenant),
-          nb: notes.length,
+          nb: nb,
+          dit: dit,
         };
         S.confirmation = {
           titre: portee === 'tout' ? 'Tout renvoyer ?' : 'Envoyer vers le PC ?',
           texte:
             portee === 'tout'
-              ? 'Toutes les notes de ce téléphone (' + notes.length + ') repartiront dans un ' +
+              ? 'Tout ce qui est sur ce téléphone (' + dit + ') repartira dans un ' +
                 "seul fichier. C'est l'outil de réparation après une restauration de sauvegarde du " +
                 'PC : il garde la version la plus récente de chacune, sans jamais créer de doublon.'
-              : notes.length + (notes.length === 1 ? ' note va être mise' : ' notes vont être mises') +
-                ' dans un fichier à déposer dans le dossier Google Drive.',
+              : 'À déposer dans le dossier Google Drive, dans un seul fichier : ' + dit + '.',
           libelle: portee === 'tout' ? 'Tout renvoyer' : 'Envoyer',
           action: portee === 'tout' && S.liaison ? renvoyerParRelais : envoyerMaintenant,
         };
@@ -2906,9 +3054,10 @@
     S.dernierLot = { nom: pret.nom, json: pret.json, envoye_le: pret.envoye_le, nb: pret.nb };
     Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
     Store.marquerTransmises(pret.notes)
+      .then(function () { return Store.marquerTransmises(pret.idees, 'idees'); })
       .then(charger)
       .then(function () {
-        S.depot = { nom: pret.nom, nb: pret.nb };
+        S.depot = { nom: pret.nom, nb: pret.nb, dit: pret.dit };
         render();
       })
       .catch(function (e) { signalerErreur(String(e.message || e)); });
@@ -2923,14 +3072,14 @@
         signalerErreur(resultat.erreur);
         return;
       }
+      // Sans liaison, rien ne porterait au PC une version d'ici que la sienne remplace.
+      if ((resultat.genre === 'notes' || resultat.idees) && !S.liaison && nbEnAttente() > 0) {
+        signalerErreur('Envoie d\'abord au PC ce qui attend ici, puis charge ce fichier.');
+        return;
+      }
       // Les notes n'ont pas de garde-fou d'ancienneté : chacune a son heure, et une plus
-      // ancienne n'en remplace jamais une plus récente.
+      // ancienne n'en remplace jamais une plus récente. Les idées non plus.
       if (resultat.genre === 'notes') {
-        // Sans liaison, rien ne porterait au PC une version d'ici que la sienne remplace.
-        if (!S.liaison && nbEnAttente() > 0) {
-          signalerErreur('Envoie d\'abord tes notes au PC, puis charge ce fichier.');
-          return;
-        }
         oublierEmpreinte('notes');
         poserNotes(resultat)
           .then(function () { signalerSucces('Notes du PC reçues.'); })
@@ -2943,6 +3092,7 @@
       var appliquer = function () {
         oublierEmpreinte(resultat.genre);
         Store.enregistrerReferentiel(resultat.genre, texte)
+          .then(function () { return resultat.idees && poserIdees(resultat.idees); })
           .then(charger)
           .then(function () {
             signalerSucces(nom + ' mis à jour — instantané du ' + Core.horodatageFr(resultat.genere_le) + '.');
@@ -3117,23 +3267,27 @@
     return uuid === S.edition && document.visibilityState === 'visible' && Date.now() - derniereFrappe < CALME_ENVOI;
   }
 
-  function lotDe(notes) {
+  function lotDe(notes, idees) {
     var maintenant = new Date();
     var uuid = Core.uuid();
     var quand = Core.horodatage(maintenant);
     return {
-      nom: Core.lotFilename(uuid, maintenant), json: Core.lotJson(Core.buildLot(notes, uuid, quand)),
-      envoye_le: quand, nb: notes.length,
+      nom: Core.lotFilename(uuid, maintenant), json: Core.lotJson(Core.buildLot(notes, uuid, quand, idees)),
+      envoye_le: quand, nb: notes.length + idees.length,
     };
   }
 
   function envoyerNotes() {
-    return Store.listerNotes().then(function (toutes) {
-      var notes = toutes.filter(function (n) { return Core.aEnvoyer(n) && !enPleineFrappe(n.uuid); });
-      if (notes.length === 0) return null;
-      var lot = lotDe(notes);
+    var idees = Store.listerNotes('idees').catch(function () { return []; });
+    return Promise.all([Store.listerNotes(), idees]).then(function (listes) {
+      var pretes = listes.map(function (toutes) {
+        return toutes.filter(function (n) { return Core.aEnvoyer(n) && !enPleineFrappe(n.uuid); });
+      });
+      if (pretes[0].length + pretes[1].length === 0) return null;
+      var lot = lotDe(pretes[0], pretes[1]);
       return appelRelais(S.liaison, { action: 'deposer', nom: lot.nom, contenu: lot.json })
-        .then(function () { return Store.marquerTransmises(notes); })
+        .then(function () { return Store.marquerTransmises(pretes[0]); })
+        .then(function () { return pretes[1].length > 0 ? Store.marquerTransmises(pretes[1], 'idees') : null; })
         .then(function () {
           S.dernierLot = lot;
           Store.enregistrerDernierLot(S.dernierLot).catch(function () {});
@@ -3158,6 +3312,7 @@
       .then(function (rep) {
         var illisible = null;
         var notes = null;
+        var idees = null;
         Object.keys(FICHIERS_PC).forEach(function (genre) {
           var f = (rep.fichiers || {})[FICHIERS_PC[genre]];
           if (!f || f.etat !== 'nouveau') return;
@@ -3165,8 +3320,11 @@
           if (!lu.ok) illisible = lu.erreur;
           else if (genre === 'notes') notes = { lu: lu, empreinte: f.empreinte };
           else S.recu[genre] = { texte: f.contenu, empreinte: f.empreinte };
+          if (genre === 'backlogs') idees = lu.idees;
         });
         return (notes ? poserNotes(notes.lu, notes.empreinte) : Promise.resolve()).then(function () {
+          return idees && poserIdees(idees);
+        }).then(function () {
           if (illisible) throw erreurRelais(illisible);
         });
       });
@@ -3177,24 +3335,46 @@
   function poserNotes(lu, empreinte) {
     return Store.listerNotes().then(function (ici) {
       var perdues = Core.perduesSansEnvoi(ici, Core.fusionnerNotes(ici, lu.notes, lu.corbeille));
-      if (perdues.length === 0) return null;
-      var lot = lotDe(perdues);
-      encoreUn = true;
-      return mettreDansLaBoite(lot.nom, lot.json);
+      return perdues.length === 0 ? null : sauverAvant(perdues, []);
     }).then(function () {
       return Store.adopterNotes(lu.notes, lu.corbeille);
-    }).then(relireNotes).then(function () {
-      suivreNoteOuverte();
-      listeBientot();
+    }).then(function () {
+      // Une idée que le PC a dû ranger dans les notes (son projet n'est plus là) n'est plus ici.
+      return poserIdees({
+        idees: [], corbeille: [], effacees: lu.notes.concat(lu.corbeille).map(function (n) { return n && n.uuid; }),
+      });
+    }).then(function () {
       if (empreinte === undefined) return null;
       S.empreintes.notes = empreinte;
       return Store.ecrireMeta('empreintes', S.empreintes);
     });
   }
 
+  // Les idées du PC, elles, voyagent dans `backlogs.json` : elles entrent tout de suite, comme les
+  // notes. Le reste du fichier attend que l'écran soit libre.
+  function poserIdees(recues) {
+    return Store.listerNotes('idees').then(function (ici) {
+      var perdues = Core.perduesIdees(ici, recues);
+      return perdues.length === 0 ? null : sauverAvant([], perdues);
+    }).then(function () {
+      return Store.adopterIdees(recues);
+    }).then(relireNotes).then(function () {
+      suivreNoteOuverte();
+      listeBientot();
+    });
+  }
+
+  // Ce que le PC va remplacer sans l'avoir reçu part d'abord : c'est lui qui garde les versions
+  // perdues.
+  function sauverAvant(notes, idees) {
+    var lot = lotDe(notes, idees);
+    encoreUn = true;
+    return mettreDansLaBoite(lot.nom, lot.json);
+  }
+
   // La liste se met à jour dès que le doigt est levé : une carte ne se dérobe pas sous lui.
   function listeBientot() {
-    if (S.ecran !== 'notes') return;
+    if (!S.vues[S.ecran]) return;
     if (Date.now() - dernierGeste < 1200) setTimeout(listeBientot, 600);
     else repeindreListe();
   }
@@ -3209,7 +3389,7 @@
   // Est-on en train de faire quelque chose qu'un redessin casserait ?
   var dernierGeste = 0;
   function ecranOccupe() {
-    if (S.confirmation || S.depot || S.calendrier || S.ticket || S.idee || S.dictee) return true;
+    if (S.confirmation || S.depot || S.calendrier || S.ticket || S.dictee) return true;
     if (Date.now() - dernierGeste < 1200) return true;
     return champActif();
   }
@@ -3364,7 +3544,7 @@
     return Store.ecrireNote((!typee && !deLaFiche && b.edition) || Core.uuid(),
       { texte: texte, cible: b.cible || null, cible_nom: b.cibleNom || '' },
       { date: b.date || Core.dateISO(), cree_le: Core.horodatage() })
-      .then(retenir)
+      .then(function (n) { retenir(n, 'notes'); })
       .then(function () { return Store.ecrireMeta('brouillon', typee ? Object.assign({}, b, { texte: '' }) : null); })
       .then(repeindreListe);
   }
@@ -3405,6 +3585,7 @@
       if (projets && projets.ok) {
         S.projets = projets.projets;
         S.projetsGenereLe = projets.genere_le;
+        S.projetIdees = projets.projet_idees;
       }
       var backlogs = r[2] ? Core.parseReferentiel(r[2]) : null;
       if (backlogs && backlogs.ok) {
@@ -3466,7 +3647,6 @@
 
     if (action === 'onglet') {
       S.ecran = el.dataset.cible;
-      if (S.ecran === 'backlogs' || S.ecran === 'idees') S.vueProjets = S.ecran;
       render();
       window.scrollTo(0, 0);
     } else if (action === 'retour') {
@@ -3477,9 +3657,9 @@
       if (inverse) inverse();
     } else if (action === 'note-nouvelle') {
       ouvrirNote(null);
-      champRiche().focus();
+      (document.getElementById('idee-titre') || champRiche()).focus();
     } else if (action === 'note-ouvrir') {
-      var ouverte = noteDe(el.dataset.uuid);
+      var ouverte = dansLaListe(S.ecran, el.dataset.uuid);
       if (ouverte) ouvrirNote(ouverte);
     } else if (action === 'note-dicter') {
       dicter();
@@ -3487,6 +3667,8 @@
       epinglerNote();
     } else if (action === 'note-fiche') {
       ficheDepuisNote(el.dataset.genre);
+    } else if (action === 'note-en-idee') {
+      noteEnIdee();
     } else if (action === 'note-etat') {
       lireSaisie();
       changerEtat(el.dataset.etat).catch(signalerSouci);
@@ -3495,10 +3677,14 @@
     } else if (action === 'fiche-en-note') {
       ficheEnNote();
     } else if (action === 'notes-filtre') {
-      S.filtre = el.dataset.cle || null;
+      S.vues[S.ecran][S.vues[S.ecran].recherche.trim() ? 'projetCherche' : 'projet'] = el.dataset.cle || null;
+      S.vues[S.ecran].categorie = null;
+      repeindreListe();
+    } else if (action === 'idees-categorie') {
+      S.vues.idees.categorie = el.dataset.cle === '' ? null : Number(el.dataset.cle);
       repeindreListe();
     } else if (action === 'notes-archives') {
-      S.voirArchives = !S.voirArchives;
+      S.vues[S.ecran].rangees = !S.vues[S.ecran].rangees;
       repeindreListe();
     } else if (action === 'echanges-ouvrir') {
       poserDessus('echanges');
@@ -3638,33 +3824,6 @@
       render();
     } else if (action === 'fermer-ticket') {
       S.ticket = null;
-      render();
-    } else if (action === 'idees-projet') {
-      S.ideeProjet = el.dataset.cle;
-      S.categorieOuverte = 0;
-      render();
-      window.scrollTo(0, 0);
-    } else if (action === 'idees-retour') {
-      S.ideeProjet = null;
-      S.categorieOuverte = null;
-      render();
-    } else if (action === 'idees-categorie') {
-      var rang = Number(el.dataset.index);
-      S.categorieOuverte = S.categorieOuverte === rang ? null : rang;
-      render();
-    } else if (action === 'idees-carte') {
-      var porteur = S.backlogs.filter(function (p) { return p.cle === S.ideeProjet; })[0];
-      var categories = porteur ? Core.categoriesDe(porteur) || [] : [];
-      var categorie = categories[Number(el.dataset.categorie)];
-      var idee = categorie && (categorie.idees || [])[Number(el.dataset.index)];
-      if (!idee) return;
-      S.idee = Object.assign({}, idee, {
-        categorie: categorie.libelle,
-        famille: categorie.famille || null,
-      });
-      render();
-    } else if (action === 'fermer-idee') {
-      S.idee = null;
       render();
 
     // ---- Courses (18-08-2026) ----
@@ -3824,6 +3983,12 @@
     // remontait pas (certains claviers virtuels), la ligne naîtrait simplement sans puce :
     // rien ne casse.
     racine().addEventListener('keydown', function (e) {
+      // Entrée dans le titre d'une idée : on passe à la page.
+      if (e.target.id === 'idee-titre' && e.key === 'Enter') {
+        e.preventDefault();
+        champRiche().focus();
+        return;
+      }
       var champ = champRiche();
       if (!champ || (e.target !== champ && !champ.contains(e.target))) return;
       if (e.key === 'Enter') {
@@ -3903,6 +4068,10 @@
         champ.blur();
         lireSaisie();
         changerProjet(champ.value || null);
+      } else if (quoi === 'idee-categorie') {
+        champ.blur();
+        lireSaisie();
+        changerCategorie(Number(champ.value));
       } else if (quoi === 'courses-coches-seulement') {
         S.cochesSeulementCourses = champ.checked;
         render();
@@ -3926,8 +4095,24 @@
       // Reprendre la frappe efface le message, et son minuteur avec lui.
       effacerMessage();
       if (champ.id === 'notes-recherche') {
-        S.recherche = champ.value;
+        var vue = S.vues[S.ecran];
+        if (vue.recherche.trim() === '') vue.projetCherche = null;
+        vue.recherche = champ.value;
         repeindreListe();
+        return;
+      }
+      if (champ.id === 'idee-titre') {
+        arreterDictee();
+        var saisi = Core.separerIdee(champ.value);
+        var page = Core.separerIdee(S.texte).page;
+        var coupe = champ.value.indexOf('\n') !== -1;
+        S.texte = Core.joindreIdee(saisi.titre, saisi.page.trim() ? saisi.page + (page ? '\n' + page : '') : page);
+        garderBientot();
+        // Un texte de plusieurs lignes collé ici : la première est le titre, le reste va à la page.
+        if (coupe) {
+          champRiche().focus();
+          repeindreTexte();
+        }
         return;
       }
       if (champ.id === 'liaison-code') {
@@ -3994,6 +4179,7 @@
     });
     render();
     Store.mettreANiveau()
+      .then(reprendreIdees)
       .then(charger)
       .then(remettreBrouillon)
       .then(function () {
@@ -4012,6 +4198,20 @@
       setTimeout(lireVersion, 1500);
     }
     lireVersion();
+  }
+
+  // À la première ouverture, les idées d'un `backlogs.json` déjà reçu : le relais dirait
+  // « inchangé » et ne le rendrait plus. ⚠️ Une seule fois : rejoué plus tard, ce vieux fichier
+  // reprendrait une idée corrigée ici sans l'envoyer d'abord.
+  function reprendreIdees() {
+    return Store.listerNotes('idees').then(function (ici) {
+      return ici.length > 0 ? null : Store.lireReferentiel('backlogs').then(function (texte) {
+        var lu = texte ? Core.parseReferentiel(texte) : null;
+        return lu && lu.ok && lu.idees ? Store.adopterIdees(lu.idees) : null;
+      });
+    }).catch(function (e) {
+      signalerErreur('Idées illisibles sur ce téléphone : ' + String((e && e.message) || e));
+    });
   }
 
   // Tout ce qui est tapé, note ou fiche, passe au stockage.

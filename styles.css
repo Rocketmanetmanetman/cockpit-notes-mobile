@@ -194,6 +194,14 @@ body {
   padding: 9px 16px;
 }
 
+/* Le nombre à côté d'un filtre : ce qui n'est pas affiché se voit. */
+.pastille-compte {
+  margin-left: 3px;
+  font-size: 14px;
+  font-weight: 400;
+  opacity: 0.6;
+}
+
 .grille-notes {
   display: flex;
   gap: 10px;
@@ -365,6 +373,43 @@ body {
   margin: 0;
 }
 
+/* Le titre d'une idée : il s'agrandit avec ce qu'on écrit, au lieu de se cacher. */
+.titre-idee {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  resize: none;
+  font: inherit;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--encre);
+  background: none;
+  border: none;
+  padding: 4px 0 10px;
+}
+
+.titre-idee:focus {
+  outline: none;
+}
+
+.titre-idee::placeholder {
+  color: rgba(38, 40, 42, 0.4);
+}
+
+.liens-idee {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--trait);
+  padding-top: 8px;
+}
+
+.liens-idee > * {
+  padding: 11px 0;
+  color: var(--ardoise);
+  overflow-wrap: anywhere;
+}
+
 .note-lue {
   font-size: 18px;
   line-height: 1.55;
@@ -447,10 +492,6 @@ body {
   to {
     opacity: 0.25;
   }
-}
-
-.segments-projets {
-  margin-top: 16px;
 }
 
 /* ---- Blocs : c'est la GROSSE séparation entre les sujets ---- */
@@ -1282,27 +1323,6 @@ code {
 
 .badge-idee {
   background: #c98a2d;
-}
-
-/* Écran « Idées » : l'étoile et la maturité d'une carte. */
-.idee-coeur {
-  color: #c98a2d;
-}
-
-.idee-maturite {
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.8px;
-  text-transform: uppercase;
-  color: rgba(38, 40, 42, 0.55);
-}
-
-.idee-maturite-creuser {
-  color: #c98a2d;
-}
-
-.idee-maturite-mure {
-  color: var(--sauge);
 }
 
 /* ---- Avenant du 06-08-2026 : bandeau projet, validation, grille des colonnes ---- */

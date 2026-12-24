@@ -9,7 +9,7 @@
 // copie et la mise à jour ne parvient jamais au téléphone — le piège de développement le
 // plus coûteux de ce genre d'application. `mobile/publier.ps1` refuse de publier tant que
 // cette version n'a pas changé.
-var CACHE = 'cockpit-notes-v29';
+var CACHE = 'cockpit-notes-v30';
 
 var COQUILLE = [
   './',
@@ -26,7 +26,8 @@ var COQUILLE = [
 self.addEventListener('install', function (evenement) {
   evenement.waitUntil(
     caches.open(CACHE).then(function (cache) {
-      return cache.addAll(COQUILLE);
+      // `reload` : jamais la copie que le navigateur aurait gardée, sinon deux versions se mélangent.
+      return cache.addAll(COQUILLE.map(function (url) { return new Request(url, { cache: 'reload' }); }));
     }).then(function () {
       return self.skipWaiting();
     }),

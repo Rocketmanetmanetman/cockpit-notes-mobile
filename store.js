@@ -14,8 +14,29 @@
 
   var NOM_BASE = 'cockpit-notes-mobile';
   var VERSION_BASE = 1;
+  // Les idées (24-12-2026) ont leur base à elles : monter la version de celle des notes l'aurait
+  // bloquée tant qu'une ancienne page restait ouverte.
+  var NOM_BASE_IDEES = 'cockpit-idees-mobile';
   var Core = global.Core;
   var base = null;
+  var baseIdees = null;
+
+  function ouvrirIdees() {
+    if (baseIdees) return Promise.resolve(baseIdees);
+    return new Promise(function (resoudre, rejeter) {
+      var requete = indexedDB.open(NOM_BASE_IDEES, 1);
+      requete.onupgradeneeded = function () {
+        requete.result.createObjectStore('idees', { keyPath: 'uuid' });
+      };
+      requete.onsuccess = function () {
+        baseIdees = requete.result;
+        resoudre(baseIdees);
+      };
+      requete.onerror = function () {
+        rejeter(requete.error || new Error('base des idées indisponible'));
+      };
+    });
+  }
 
   function ouvrir() {
     if (base) return Promise.resolve(base);
@@ -39,7 +60,7 @@
   }
 
   function transaction(magasins, mode) {
-    return ouvrir().then(function (db) {
+    return (magasins[0] === 'idees' ? ouvrirIdees() : ouvrir()).then(function (db) {
       return db.transaction(magasins, mode);
     });
   }
@@ -65,10 +86,14 @@
     });
   }
 
+  // Les idées se lisent, s'écrivent et se marquent comme les notes : `sorte` vaut 'idees', et rien
+  // pour les notes.
+
   // Toutes les notes, corbeille comprise : épinglées, puis les dernières modifiées.
-  function listerNotes() {
-    return transaction(['notes'], 'readonly').then(function (t) {
-      return promesse(t.objectStore('notes').getAll()).then(Core.trierNotes);
+  function listerNotes(sorte) {
+    var nom = sorte || 'notes';
+    return transaction([nom], 'readonly').then(function (t) {
+      return promesse(t.objectStore(nom).getAll()).then(Core.trierNotes);
     });
   }
 
@@ -93,12 +118,13 @@
   // en une transaction. `naissance` : ce qu'il faut pour la créer si elle n'existe pas encore.
   // Écrire dans une note que le PC vient de jeter la ressort : sinon la frappe irait à la
   // corbeille sans qu'on le voie.
-  function ecrireNote(uuid, champs, naissance) {
-    return transaction(['notes'], 'readwrite').then(function (t) {
-      var magasin = t.objectStore('notes');
+  function ecrireNote(uuid, champs, naissance, sorte) {
+    var nom = sorte || 'notes';
+    return transaction([nom], 'readwrite').then(function (t) {
+      var magasin = t.objectStore(nom);
       var fin = terminee(t);
       return promesse(magasin.get(uuid)).then(function (note) {
-        if (!note && !naissance) throw new Error('Note introuvable.');
+        if (!note && !naissance) throw new Error(nom === 'idees' ? 'Idée introuvable.' : 'Note introuvable.');
         var suite = Object.assign(
           { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
           note || naissance, champs, { uuid: uuid },
@@ -113,9 +139,10 @@
 
   // `parties` : les notes telles qu'envoyées. Une note corrigée pendant l'envoi garde une heure
   // différente de celle qu'on marque : elle repartira.
-  function marquerTransmises(parties) {
-    return transaction(['notes'], 'readwrite').then(function (t) {
-      var magasin = t.objectStore('notes');
+  function marquerTransmises(parties, sorte) {
+    var nom = sorte || 'notes';
+    return transaction([nom], 'readwrite').then(function (t) {
+      var magasin = t.objectStore(nom);
       parties.forEach(function (partie) {
         promesse(magasin.get(partie.uuid)).then(function (note) {
           if (note) magasin.put(Object.assign({}, note, { transmis_le: partie.modifie_le }));
@@ -128,11 +155,19 @@
   // Pose les notes du PC, en une transaction : une frappe enregistrée au même moment passe
   // avant ou après, jamais au milieu.
   function adopterNotes(notes, corbeille) {
-    return transaction(['notes'], 'readwrite').then(function (t) {
-      var magasin = t.objectStore('notes');
+    return adopter('notes', function (locales) { return Core.fusionnerNotes(locales, notes, corbeille); });
+  }
+
+  function adopterIdees(recues) {
+    return adopter('idees', function (locales) { return Core.fusionnerIdees(locales, recues); });
+  }
+
+  function adopter(nom, fusion) {
+    return transaction([nom], 'readwrite').then(function (t) {
+      var magasin = t.objectStore(nom);
       var fin = terminee(t);
       promesse(magasin.getAll()).then(function (locales) {
-        Core.fusionnerNotes(locales, notes, corbeille).forEach(function (n) { magasin.put(n); });
+        fusion(locales).forEach(function (n) { magasin.put(n); });
       });
       return fin;
     });
@@ -182,9 +217,11 @@
   // fichier que Julien dépose lui-même, et le « pris » ne part jamais (la liste éphémère
   // est jetable, SPEC §6).
 
+  // Tenu pour écrit une fois la transaction finie : l'appli fermée juste avant perdrait la valeur.
   function ecrireMeta(cle, valeur) {
     return transaction(['meta'], 'readwrite').then(function (t) {
-      return promesse(t.objectStore('meta').put({ cle: cle, valeur: valeur }));
+      t.objectStore('meta').put({ cle: cle, valeur: valeur });
+      return terminee(t);
     });
   }
 
@@ -204,6 +241,7 @@
     ecrireNote: ecrireNote,
     marquerTransmises: marquerTransmises,
     adopterNotes: adopterNotes,
+    adopterIdees: adopterIdees,
     enregistrerReferentiel: enregistrerReferentiel,
     lireReferentiel: lireReferentiel,
     enregistrerDernierLot: enregistrerDernierLot,

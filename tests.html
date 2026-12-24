@@ -366,6 +366,86 @@
         egal(Core.decouperNote(' \n'), { titre: '', description: '' });
       });
 
+      // ---- Les idées vivantes (24-12-2026) ----
+
+      function idee(uuid, texte, modifie, transmis, plus) {
+        return Object.assign(vivante(uuid, texte, modifie, transmis),
+          { cible: 'proj:1', cible_nom: 'Maison', categorie_id: 7, liens: [] }, plus);
+      }
+
+      function duPc(idees, corbeille, effacees) {
+        return { idees: idees || [], corbeille: corbeille || [], effacees: effacees || [] };
+      }
+
+      test('le lot passe en version 4 dès qu\'une idée part, et reste en 3 sinon', function () {
+        egal([Core.buildLot([], 'u', 'g').version, Core.buildLot([], 'u', 'g', []).version], [3, 3]);
+        var lot = Core.buildLot([], 'u', 'g', [idee('i', ' Titre \npage\n ◦ puce \n', H1, '', { etat: 'archivee', epinglee: true, cree_le: H1 })]);
+        egal(lot.version, 4);
+        egal(lot.idees, [{
+          uuid: 'i', titre: 'Titre', description: 'page\n ◦ puce', cible: 'proj:1', cible_nom: 'Maison', categorie_id: 7,
+          coup_de_coeur: true, etat: 'de_cote', modifie_le: H1, cree_le: H1,
+        }]);
+        egal(Core.buildLot([], 'u', 'g', [idee('i', 'a', H1, '', { categorie_id: undefined, etat: 'corbeille' })]).idees
+          .map(function (i) { return [i.categorie_id, i.etat]; }), [[null, 'corbeille']]);
+      });
+
+      test('une idée sans titre prend la première ligne de sa page, rien ne se perd', function () {
+        egal(Core.ideeDeTexte('\n**Dictée** ici\nla suite'), { titre: 'Dictée ici', description: 'la suite' });
+        egal(Core.ideeDeTexte('Titre\n\npage'), { titre: 'Titre', description: '\npage' });
+        egal(Core.ideeDeTexte('\n' + Core.SEPARATEUR).titre, 'Sans titre');
+        egal([Core.texteIdee('\nune\ndeux'), Core.texteIdee('\n'), Core.texteIdee('')], ['une\ndeux', '', '']);
+        egal(Core.separerIdee('seul'), { titre: 'seul', page: '' });
+      });
+
+      test('backlogs.json rend ses idées, de côté compris ; celui d\'avant n\'en rend aucune', function () {
+        var brut = {
+          format: 'cockpit-backlogs', version: 1, genere_le: 'g',
+          projets: [{ cle: 'proj:1', nom: 'Maison', colonnes: [], categories: [{ id: 7, libelle: 'Vrac',
+            idees: [{ uuid: 'a', titre: 'Une', description: 'page', coup_de_coeur: true, modifie_le: H1, liens: [{ libelle: 'x', url: 'https://exemple.fr' }] },
+              { titre: 'sans identité' }],
+            idees_de_cote: [{ uuid: 'b', titre: 'Deux', description: '', modifie_le: H2 }] }] }],
+        };
+        egal(Core.parseReferentiel(JSON.stringify(brut)).idees, null);
+        brut.idees_corbeille = [{ uuid: 'c', modifie_le: H1 }];
+        brut.idees_effacees = ['d'];
+        var lu = Core.parseReferentiel(JSON.stringify(brut)).idees;
+        egal(lu.idees.map(function (i) { return [i.uuid, i.texte, i.cible, i.categorie_id, i.etat, i.epinglee, i.liens.length]; }),
+          [['a', 'Une\npage', 'proj:1', 7, 'active', true, 1], ['b', 'Deux\n', 'proj:1', 7, 'archivee', false, 0]]);
+        egal([lu.corbeille.length, lu.effacees], [1, ['d']]);
+      });
+
+      test('fusion des idées : la plus récente gagne, l\'écho du PC ne change rien', function () {
+        function fusion(ici, pc) {
+          return Core.fusionnerIdees([ici], duPc([pc])).map(function (i) { return i.texte; });
+        }
+        egal(fusion(idee('a', 'ici', H1), idee('a', 'pc', H2)), ['pc']);
+        egal(fusion(idee('a', 'ici', H2, H1), idee('a', 'pc', H1)), []);
+        egal(fusion(idee('a', '\nune ligne\nsuite', H1), idee('a', 'une ligne\nsuite', H1)), [], 'le titre tiré de la page');
+        egal(fusion(idee('a', 'x', H1), idee('a', 'x', H1, H1, { categorie_id: 8 })).length, 1, 'catégorie choisie par le PC');
+        egal(fusion(idee('a', 'x', H1), idee('a', 'x', H1, H1, { liens: [{ libelle: '', url: 'https://exemple.fr' }] })).length, 1, 'lien ajouté au PC');
+      });
+
+      test('une idée effacée au PC quitte l\'écran quelle que soit son heure, et ne se purge pas', function () {
+        var ici = [idee('a', 'corrigée ici', H2, H1), idee('b', 'autre', H1)];
+        var r = Core.fusionnerIdees(ici, duPc([], [], ['a', 'inconnue']));
+        egal(r.map(function (i) { return [i.uuid, i.texte, i.etat, Core.aEnvoyer(i)]; }), [['a', 'corrigée ici', 'corbeille', false]]);
+        egal(Core.fusionnerIdees(r, duPc([], [], ['a'])), [], 'une seule fois');
+        egal(Core.perduesIdees(ici, duPc([], [], ['a', 'b'])).map(function (i) { return i.uuid; }), ['a'], 'son texte part d\'abord');
+      });
+
+      test('une idée d\'ici que le PC remplace sans l\'avoir reçue est à lui envoyer, une seule fois', function () {
+        egal(Core.perduesIdees([idee('a', 'ici', H1, '')], duPc([idee('a', 'pc', H2)])).length, 1);
+        egal(Core.perduesIdees([idee('a', 'ici', H1)], duPc([idee('a', 'pc', H2)])).length, 0);
+      });
+
+      test('filtres : chaque projet avec son nombre, « Sans projet » à la fin ; accueil dans « Vrac »', function () {
+        egal(Core.projetsDe([idee('a', 'x', H1), idee('b', 'x', H1), vivante('c', 'x', H1), idee('d', 'x', H1, H1, { cible: 'proj:2', cible_nom: 'Été' })]),
+          [{ cle: 'proj:2', nom: 'Été', compte: 1 }, { cle: 'proj:1', nom: 'Maison', compte: 2 }, { cle: 'sans', nom: 'Sans projet', compte: 1 }]);
+        egal(Core.categorieAccueil([{ id: 1, libelle: 'A' }, { id: 2, libelle: ' vrac ' }]).id, 2);
+        egal(Core.categorieAccueil([{ id: 1, libelle: 'A' }]).id, 1);
+        egal(Core.categorieAccueil([]), null);
+      });
+
       // ---- La dictée ----
 
       function dits() {

@@ -1,7 +1,7 @@
 # `mobile/` — l'application de notes du téléphone
 
-Les notes du Cockpit sur le téléphone : les mêmes que sur le PC, corrigées des deux côtés. Et,
-en consultation, les projets et les courses. L'application vit **dans ce dépôt** et se
+Les notes et les idées du Cockpit sur le téléphone : les mêmes que sur le PC, corrigées des deux
+côtés. Et, en consultation, les projets et les courses. L'application vit **dans ce dépôt** et se
 publie par **GitHub Pages**. Le pont avec le PC est **un dossier** Google Drive. L'application
 ne parle qu'à **un relais privé**, un petit script qui lit et dépose des fichiers dans ce seul
 dossier, et seulement après avoir collé un code de liaison sur le téléphone. Sans liaison,
@@ -12,11 +12,11 @@ de liaison ne s'écrivent jamais ici : ces fichiers sont publics.
 
 ## Avec la liaison
 
-Une note part quand on la referme, quand l'application passe derrière, ou après dix secondes
+Une note ou une idée part quand on la referme, quand l'application passe derrière, ou après dix secondes
 sans frappe (ou au retour du réseau). Notes, projets, backlogs et courses du PC arrivent tout
 seuls tant que l'application est ouverte.
 
-Même note corrigée des deux côtés : **la plus récente gagne**, selon l'heure de modification.
+Même note ou même idée corrigée des deux côtés : **la plus récente gagne**, selon l'heure de modification.
 La version qui perd est gardée par le PC.
 
 ## Sans liaison, ou si le relais tombe
@@ -125,7 +125,7 @@ alphabétique des noms est l'ordre chronologique).
 ```json
 {
   "format": "cockpit-notes-lot",
-  "version": 3,
+  "version": 4,
   "lot": "<uuid du lot>",
   "genere_le": "AAAA-MM-JJ HH:MM:SS",
   "notes": [
@@ -142,6 +142,20 @@ alphabétique des noms est l'ordre chronologique).
       "epinglee": false,
       "etat": "active"
     }
+  ],
+  "idees": [
+    {
+      "uuid": "<uuid de l'idée>",
+      "titre": "…",
+      "description": "…",
+      "cible": "proj:3",
+      "cible_nom": "Musique",
+      "categorie_id": 12,
+      "coup_de_coeur": false,
+      "etat": "active",
+      "modifie_le": "AAAA-MM-JJTHH:MM:SS.mmmZ",
+      "cree_le": "AAAA-MM-JJTHH:MM:SS.mmmZ"
+    }
   ]
 }
 ```
@@ -149,12 +163,16 @@ alphabétique des noms est l'ordre chronologique).
 `cible` vaut `null` pour une note sans projet. `genre` : `note`, `ticket` ou `idee`, et `charge`
 porte alors la fiche. `etat` : `active`, `archivee` ou `corbeille`. Un lot peut recontenir des
 notes déjà envoyées : le PC compare les heures, il ne crée jamais de doublon. Les versions 1
-et 2, d'avant le 23-12-2026, n'avaient pas les trois derniers champs.
+et 2, d'avant le 23-12-2026, n'avaient pas les trois derniers champs ; un lot sans idée part
+encore en version 3, sans la liste `idees`. Une idée a toujours un projet ; son `etat` vaut
+`active`, `de_cote` ou `corbeille`.
 
 **PC → téléphone.** `projets.json` (`format: "cockpit-projets"`), `backlogs.json`
 (`cockpit-backlogs`) et `notes.json` (`cockpit-notes`), version 1, réécrits à chaque
 génération. `notes.json` porte les notes actives et archivées en entier, et la corbeille réduite
 à `{ uuid, modifie_le }`. Une note absente du fichier n'est **jamais** effacée du téléphone.
+`backlogs.json` porte les idées de la même façon (`idees`, `idees_de_cote`, `idees_corbeille`), et
+`idees_effacees` : celles supprimées pour de bon au PC, seules à disparaître du téléphone.
 
 Règles communes : JSON UTF-8 indenté, **champs inconnus ignorés**, **version non comprise
 refusée proprement** — jamais ingérée à moitié.
