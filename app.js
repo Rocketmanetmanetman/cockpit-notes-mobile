@@ -1449,6 +1449,9 @@
   function blocEnteteCourses() {
     var coches = nbCochesCourses();
     var locales = Object.keys(S.cochesCourses).length;
+    // Tout ce qui se voit coché ici — reçu du PC, envoyé, ou fait depuis : « Tout décocher »
+    // retire tout depuis le 08-10-2026.
+    var cochees = articlesCourses().filter(estCoche).length;
     return (
       '<section class="bloc bloc-courses-entete">' +
       '<p class="indicateur">Référentiel du ' + ech(Core.horodatageFr(S.courses.genere_le)) +
@@ -1466,8 +1469,20 @@
           '<button type="button" class="bouton ' + (S.sourceCourses === 'repas_rapides' ? 'bouton-fort' : 'bouton-doux') +
           '" data-action="courses-source" data-cible="repas_rapides">Repas rapides</button>' +
           '</div>' +
+          '<div class="courses-barre-tel">' +
           '<p class="indicateur">' + coches + (coches > 1 ? ' articles cochés' : ' article coché') +
-          (locales > 0 ? ' · <strong>' + locales + ' à envoyer</strong>' : '') + '</p>'
+          (locales > 0 ? ' · <strong>' + locales + ' à envoyer</strong>' : '') + '</p>' +
+          // ⚠️⚠️ **« Tout décocher » retire TOUT depuis le 08-10-2026**, coches reçues du PC
+          // comprises (« pourquoi je ne peux pas tout décocher sur le téléphone ? »). Jusque-là
+          // il ne retirait que ce qui avait été fait ici : un envoi était purement additif, et
+          // le téléphone n'avait aucun moyen de dire au PC « décoche ». Il en a un désormais —
+          // `remise_a_zero` dans l'envoi suivant —, et le PC décoche tout avant d'ajouter.
+          // En haut depuis le 24-12-2026 : c'est par là qu'on commence une nouvelle liste.
+          (cochees > 0
+            ? '<button type="button" class="bouton bouton-doux" ' +
+              'data-action="courses-tout-decocher">Tout décocher (' + cochees + ')</button>'
+            : '') +
+          '</div>'
         : '') +
       '</section>'
     );
@@ -1642,9 +1657,6 @@
 
   function blocEnvoiCoches() {
     var locales = Object.keys(S.cochesCourses).length;
-    // Tout ce qui se voit coché ici — reçu du PC, envoyé, ou fait depuis : « Tout décocher »
-    // retire tout depuis le 08-10-2026.
-    var cochees = articlesCourses().filter(estCoche).length;
     return (
       '<section class="bloc bloc-envoi">' +
       // ⚠️ **UN seul bouton d'envoi** (08-10-2026). Il y en avait deux — « Envoyer mes
@@ -1666,17 +1678,6 @@
       (locales === 0
         ? 'Rien de neuf à envoyer'
         : 'Envoyer au PC (' + locales + (locales === 1 ? ' coche)' : ' coches)')) +
-      '</button>' +
-      // ⚠️⚠️ **« Tout décocher » retire TOUT depuis le 08-10-2026**, coches reçues du PC
-      // comprises (« pourquoi je ne peux pas tout décocher sur le téléphone ? »). Jusque-là
-      // il ne retirait que ce qui avait été fait ici : un envoi était purement additif, et
-      // le téléphone n'avait aucun moyen de dire au PC « décoche ». Il en a un désormais —
-      // `remise_a_zero` dans l'envoi suivant —, et le PC décoche tout avant d'ajouter.
-      '<button type="button" class="bouton bouton-doux" data-action="courses-tout-decocher"' +
-      (cochees === 0 ? ' disabled' : '') + '>' +
-      (cochees === 0
-        ? 'Rien à décocher'
-        : 'Tout décocher (' + cochees + (cochees === 1 ? ' article)' : ' articles)')) +
       '</button>' +
       (S.dernierLotCourses
         ? '<p class="indicateur dernier-lot">Dernier fichier : <span class="depot-fichier">' +

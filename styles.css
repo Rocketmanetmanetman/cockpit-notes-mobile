@@ -455,8 +455,11 @@ body {
 
 /* ---- Blocs : c'est la GROSSE séparation entre les sujets ---- */
 
+/* ⚠️ Jamais `padding` d'un bloc ici : il effacerait la place gardée en bas par `.contenu-onglet`,
+   et le dernier bouton de chaque onglet passerait sous la barre (24-12-2026). */
 .contenu {
-  padding: 0 16px;
+  padding-left: 16px;
+  padding-right: 16px;
 }
 
 .bloc {
