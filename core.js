@@ -17,9 +17,10 @@
   var FORMAT_NOTES = 'cockpit-notes';
   var VERSION = 1;
   // Le lot a sa version à lui : 3 depuis que les notes se corrigent des deux côtés, 4 quand il
-  // porte aussi des idées (24-12-2026).
+  // porte aussi des idées, 5 quand il porte leurs catégories (24-12-2026).
   var VERSION_LOT = 3;
   var VERSION_LOT_IDEES = 4;
+  var VERSION_LOT_CATEGORIES = 5;
 
   // Trait de séparation inséré DANS le corps de la note (D5). Il voyage avec le texte :
   // le PC le voit tel quel, et le fichier disque le montre comme une ligne de tirets.
@@ -57,6 +58,14 @@
     if (!valeur) return '';
     var jour = dateFr(valeur.slice(0, 10));
     return valeur.length >= 16 ? jour + ' à ' + valeur.slice(11, 16) : jour;
+  }
+
+  // La date et l'heure d'un objet, à l'heure du téléphone. ⚠️ Une version, et la création d'une idée
+  // ou d'un ticket, sont en heure universelle (« Z ») ; la création d'une note est déjà à l'heure
+  // d'ici.
+  function dateHeure(valeur) {
+    var instant = /Z$/.test(valeur || '') ? Date.parse(valeur) : NaN;
+    return horodatageFr(isNaN(instant) ? valeur : horodatage(new Date(instant)));
   }
 
   // Validation stricte, années bissextiles comprises (mêmes bornes que le backend PC).
@@ -129,7 +138,7 @@
 
   // Construit l'objet conforme au contrat. Il ne recopie QUE les champs du contrat : ce qui
   // sert au téléphone seul (`transmis_le`) ne part jamais.
-  function buildLot(notes, lotUuid, genereLe, idees) {
+  function buildLot(notes, lotUuid, genereLe, idees, categories) {
     var lot = {
       format: FORMAT_LOT,
       version: VERSION_LOT,
@@ -155,6 +164,20 @@
       lot.version = VERSION_LOT_IDEES;
       lot.idees = idees.map(ideePourLePc);
     }
+    if (categories && categories.length > 0) {
+      lot.version = VERSION_LOT_CATEGORIES;
+      lot.categories = categories.map(function (c) {
+        return {
+          uuid: c.uuid,
+          cible: c.cible,
+          libelle: c.libelle,
+          couleur: c.couleur,
+          etat: c.etat,
+          vers: c.vers || null,
+          modifie_le: c.modifie_le,
+        };
+      });
+    }
     return lot;
   }
 
@@ -166,6 +189,8 @@
       description: morceaux.description,
       cible: n.cible || null,
       cible_nom: n.cible_nom || '',
+      // Celle qu'elle désigne, même supprimée depuis : le PC sait où sont allées les autres.
+      categorie: n.categorie || null,
       categorie_id: typeof n.categorie_id === 'number' ? n.categorie_id : null,
       coup_de_coeur: n.epinglee === true,
       etat: n.etat === 'archivee' ? 'de_cote' : n.etat || 'active',
@@ -235,6 +260,8 @@
       rdv: Array.isArray(brut.rdv) ? brut.rdv : [],
       // Les idées vivantes (backlogs), ou `null` : un Cockpit d'avant ne leur donne pas d'identité.
       idees: genre === 'backlogs' ? ideesDuPc(brut, liste) : null,
+      // Leurs catégories (backlogs), ou `null` : un Cockpit d'avant ne sait pas recevoir les nôtres.
+      categories: genre === 'backlogs' ? categoriesDuPc(brut, liste) : null,
       // Le projet choisi à l'ouverture des idées (projets).
       projet_idees: brut.projet_idees || null,
     };
@@ -367,6 +394,7 @@
               texte: joindreIdee(String(i.titre || '').replace(/\s*\n\s*/g, ' '), String(i.description || '')),
               cible: p.cle,
               cible_nom: p.nom || '',
+              categorie: c.uuid || null,
               categorie_id: c.id,
               epinglee: i.coup_de_coeur === true,
               etat: lot[0],
@@ -409,7 +437,102 @@
   function memeIdee(a, b) {
     return texteIdee(a.texte) === texteIdee(b.texte) &&
       JSON.stringify(a.liens || []) === JSON.stringify(b.liens || []) &&
-      ['etat', 'cible', 'cible_nom', 'categorie_id', 'epinglee'].every(function (c) { return a[c] === b[c]; });
+      ['etat', 'cible', 'cible_nom', 'categorie', 'categorie_id', 'epinglee'].every(function (c) { return a[c] === b[c]; });
+  }
+
+  // ---- Les catégories d'idées (24-12-2026, au soir) ----
+  //
+  // Elles se créent, se renomment, se recolorent et se suppriment ici comme sur le PC, et la plus
+  // récente gagne. À ne pas défaire :
+  //  - `uuid` est leur identité ; `id`, leur numéro au PC, manque tant qu'il ne les connaît pas ;
+  //  - une supprimée reste ici, avec `vers`, celle qui a reçu ses idées : une idée qui la cite suit ce
+  //    chemin (`categorieDe`). Ces idées ne sont donc ni réécrites ni datées ;
+  //  - la couleur est une clé, la même qu'au PC (CLAUDE.md §5), jamais un hex.
+  var COULEURS = {
+    terracotta: '#C86234', ocre: '#D6A62A', sable: '#C4A878', sauge: '#7C9B86', turquoise: '#17878A',
+    bleu: '#4A8FBE', ardoise: '#34505A', indigo: '#5A52A6', prune: '#7E3B6A', rose: '#BC5578',
+    gris: '#8D949B', encre: '#26282A',
+  };
+  // Le même plafond qu'au PC.
+  var CATEGORIES_MAX = 40;
+
+  // Les catégories de `backlogs.json`, sous la forme d'ici.
+  function categoriesDuPc(brut, projets) {
+    if (!Array.isArray(brut.categories_effacees)) return null;
+    var categories = [];
+    projets.forEach(function (p) {
+      (categoriesDe(p) || []).forEach(function (c, rang) {
+        if (!c || !c.uuid) return;
+        categories.push({
+          uuid: c.uuid, id: c.id, cible: p.cle, libelle: c.libelle, couleur: c.cle_couleur, ordre: rang,
+          etat: 'active', vers: null, modifie_le: c.modifie_le,
+        });
+      });
+    });
+    return { categories: categories, effacees: brut.categories_effacees };
+  }
+
+  // Ce que les catégories du PC changent ici, même règle que les notes : à heure égale le PC
+  // l'emporte, et ce dont il ne parle pas n'est jamais touché. Le numéro et l'ordre viennent toujours
+  // de lui, même quand le nom d'ici est plus récent.
+  function fusionnerCategories(locales, recues) {
+    var ici = {};
+    locales.forEach(function (c) { ici[c.uuid] = c; });
+    var changees = [];
+    function poser(locale, venue, duPc) {
+      var suite = venue.modifie_le >= locale.modifie_le
+        ? Object.assign({}, locale, venue, { transmis_le: venue.modifie_le, rendu_le: venue.modifie_le })
+        : Object.assign({}, locale, duPc);
+      if (Object.keys(suite).some(function (c) { return suite[c] !== locale[c]; })) changees.push(suite);
+    }
+    recues.categories.forEach(function (c) {
+      if (typeof c.modifie_le !== 'string') return;
+      poser(ici[c.uuid] || { modifie_le: '' }, c, { id: c.id, ordre: c.ordre });
+    });
+    recues.effacees.forEach(function (e) {
+      if (!e || !ici[e.uuid] || typeof e.modifie_le !== 'string') return;
+      poser(ici[e.uuid], { etat: 'supprimee', vers: e.vers || null, modifie_le: e.modifie_le }, {});
+    });
+    return changees;
+  }
+
+  // La catégorie où une idée se range, parmi celles de son projet, supprimées comprises. Une idée que
+  // rien ne range est là où le PC la mettrait.
+  function categorieDe(n, categories) {
+    function trouver(champ, valeur) {
+      return valeur ? categories.filter(function (c) { return c[champ] === valeur; })[0] : undefined;
+    }
+    var c = trouver('uuid', n.categorie) || trouver('id', n.categorie_id);
+    // Deux supprimées l'une vers l'autre tourneraient en rond.
+    for (var pas = 0; c && c.etat === 'supprimee' && pas < 50; pas++) c = trouver('uuid', c.vers);
+    return c && c.etat !== 'supprimee' ? c
+      : categorieAccueil(categories.filter(function (x) { return x.etat !== 'supprimee'; }));
+  }
+
+  // Celles qu'un lot emporte : toutes celles que le PC n'a pas encore rendues telles quelles, déjà
+  // envoyées ou non (`rendu_le`). ⚠️ Drive ne livre pas les fichiers dans l'ordre : lue avant sa
+  // catégorie, ou avant la suppression qui a libéré son nom, une idée serait rangée ailleurs.
+  function categoriesDuLot(categories, idees) {
+    if ((idees || []).length === 0 && !categories.some(aEnvoyer)) return [];
+    return categories.filter(function (c) { return c.rendu_le !== c.modifie_le; });
+  }
+
+  // Dans l'ordre du PC ; celles d'ici, qu'il n'a pas encore rendues, à la fin.
+  function trierCategories(categories) {
+    function rang(c) { return typeof c.ordre === 'number' ? c.ordre : Infinity; }
+    return categories.slice().sort(function (a, b) {
+      return rang(a) === rang(b) ? (a.cree_le || '') < (b.cree_le || '') ? -1 : 1 : rang(a) - rang(b);
+    });
+  }
+
+  function nomPropre(brut) {
+    return String(brut || '').trim().replace(/\s+/g, ' ');
+  }
+
+  // Celle qui porte déjà ce nom, sans tenir compte des accents ni des majuscules.
+  function categorieDuNom(categories, nom) {
+    var voulu = replierTexte(nomPropre(nom));
+    return categories.filter(function (c) { return replierTexte(nomPropre(c.libelle)) === voulu; })[0] || null;
   }
 
   // Où une idée neuve se pose : « Vrac », sinon la première. Même choix que le PC.
@@ -1698,6 +1821,7 @@
     horodatage: horodatage,
     dateFr: dateFr,
     horodatageFr: horodatageFr,
+    dateHeure: dateHeure,
     dateValide: dateValide,
     grilleMois: grilleMois,
     nomMois: nomMois,
@@ -1719,6 +1843,14 @@
     fusionnerIdees: fusionnerIdees,
     perduesIdees: perduesIdees,
     categorieAccueil: categorieAccueil,
+    COULEURS: COULEURS,
+    CATEGORIES_MAX: CATEGORIES_MAX,
+    fusionnerCategories: fusionnerCategories,
+    categorieDe: categorieDe,
+    categoriesDuLot: categoriesDuLot,
+    trierCategories: trierCategories,
+    nomPropre: nomPropre,
+    categorieDuNom: categorieDuNom,
     projetsDe: projetsDe,
     trierNotes: trierNotes,
     repartirNotes: repartirNotes,

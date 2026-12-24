@@ -125,7 +125,7 @@ alphabétique des noms est l'ordre chronologique).
 ```json
 {
   "format": "cockpit-notes-lot",
-  "version": 4,
+  "version": 5,
   "lot": "<uuid du lot>",
   "genere_le": "AAAA-MM-JJ HH:MM:SS",
   "notes": [
@@ -150,11 +150,23 @@ alphabétique des noms est l'ordre chronologique).
       "description": "…",
       "cible": "proj:3",
       "cible_nom": "Musique",
+      "categorie": "<uuid de sa catégorie>",
       "categorie_id": 12,
       "coup_de_coeur": false,
       "etat": "active",
       "modifie_le": "AAAA-MM-JJTHH:MM:SS.mmmZ",
       "cree_le": "AAAA-MM-JJTHH:MM:SS.mmmZ"
+    }
+  ],
+  "categories": [
+    {
+      "uuid": "<uuid de la catégorie>",
+      "cible": "proj:3",
+      "libelle": "…",
+      "couleur": "ocre",
+      "etat": "active",
+      "vers": null,
+      "modifie_le": "AAAA-MM-JJTHH:MM:SS.mmmZ"
     }
   ]
 }
@@ -164,15 +176,20 @@ alphabétique des noms est l'ordre chronologique).
 porte alors la fiche. `etat` : `active`, `archivee` ou `corbeille`. Un lot peut recontenir des
 notes déjà envoyées : le PC compare les heures, il ne crée jamais de doublon. Les versions 1
 et 2, d'avant le 23-12-2026, n'avaient pas les trois derniers champs ; un lot sans idée part
-encore en version 3, sans la liste `idees`. Une idée a toujours un projet ; son `etat` vaut
-`active`, `de_cote` ou `corbeille`.
+encore en version 3, sans la liste `idees`, et un lot sans catégorie en version 4. Une idée a
+toujours un projet ; son `etat` vaut `active`, `de_cote` ou `corbeille`. Une catégorie n'est
+envoyée que créée, renommée, recolorée ou supprimée ici ; `couleur` est une des douze clés du PC,
+`etat` vaut `active` ou `supprimee`, et `vers` désigne alors celle où vont ses idées.
 
 **PC → téléphone.** `projets.json` (`format: "cockpit-projets"`), `backlogs.json`
 (`cockpit-backlogs`) et `notes.json` (`cockpit-notes`), version 1, réécrits à chaque
 génération. `notes.json` porte les notes actives et archivées en entier, et la corbeille réduite
 à `{ uuid, modifie_le }`. Une note absente du fichier n'est **jamais** effacée du téléphone.
 `backlogs.json` porte les idées de la même façon (`idees`, `idees_de_cote`, `idees_corbeille`), et
-`idees_effacees` : celles supprimées pour de bon au PC, seules à disparaître du téléphone.
+`idees_effacees` : celles supprimées pour de bon au PC, seules à disparaître du téléphone. Chaque
+catégorie y porte `uuid`, `modifie_le` et `cle_couleur` ; `categories_effacees` dit où sont allées les
+idées de celles supprimées. Sans cette liste, le PC est trop ancien : le téléphone ne propose alors
+ni d'en créer ni d'en modifier.
 
 Règles communes : JSON UTF-8 indenté, **champs inconnus ignorés**, **version non comprise
 refusée proprement** — jamais ingérée à moitié.

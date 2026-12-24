@@ -382,7 +382,7 @@
         var lot = Core.buildLot([], 'u', 'g', [idee('i', ' Titre \npage\n ◦ puce \n', H1, '', { etat: 'archivee', epinglee: true, cree_le: H1 })]);
         egal(lot.version, 4);
         egal(lot.idees, [{
-          uuid: 'i', titre: 'Titre', description: 'page\n ◦ puce', cible: 'proj:1', cible_nom: 'Maison', categorie_id: 7,
+          uuid: 'i', titre: 'Titre', description: 'page\n ◦ puce', cible: 'proj:1', cible_nom: 'Maison', categorie: null, categorie_id: 7,
           coup_de_coeur: true, etat: 'de_cote', modifie_le: H1, cree_le: H1,
         }]);
         egal(Core.buildLot([], 'u', 'g', [idee('i', 'a', H1, '', { categorie_id: undefined, etat: 'corbeille' })]).idees
@@ -444,6 +444,96 @@
         egal(Core.categorieAccueil([{ id: 1, libelle: 'A' }, { id: 2, libelle: ' vrac ' }]).id, 2);
         egal(Core.categorieAccueil([{ id: 1, libelle: 'A' }]).id, 1);
         egal(Core.categorieAccueil([]), null);
+      });
+
+      // ---- Les catégories des idées (24-12-2026) ----
+
+      var H3 = '2026-12-24T12:00:00.000Z';
+
+      function rang(uuid, libelle, modifie, plus) {
+        return Object.assign({ uuid: uuid, id: null, cible: 'proj:1', libelle: libelle, couleur: 'gris', etat: 'active', vers: null,
+          modifie_le: modifie, transmis_le: modifie }, plus);
+      }
+
+      function supprimee(uuid, vers, modifie) {
+        return rang(uuid, uuid, modifie || H1, { etat: 'supprimee', vers: vers });
+      }
+
+      test('le lot passe en version 5 dès qu\'une catégorie part, et n\'emporte que ce que le PC lit', function () {
+        egal(Core.buildLot([], 'u', 'g', [], []).version, 3);
+        var lot = Core.buildLot([], 'u', 'g', [idee('i', 'a', H1, '', { categorie: 'c' })], [rang('c', 'Sons', H1, { transmis_le: '', ordre: 3, cree_le: H1 })]);
+        egal([lot.version, lot.idees[0].categorie], [5, 'c']);
+        egal(lot.categories, [{ uuid: 'c', cible: 'proj:1', libelle: 'Sons', couleur: 'gris', etat: 'active', vers: null, modifie_le: H1 }]);
+      });
+
+      test('backlogs.json rend ses catégories dans l\'ordre ; celui d\'avant n\'en rend aucune', function () {
+        var brut = { format: 'cockpit-backlogs', version: 1, genere_le: 'g', idees_corbeille: [], idees_effacees: [],
+          projets: [{ cle: 'proj:1', nom: 'Maison', colonnes: [], categories: [
+            { uuid: 'c', id: 7, libelle: 'Vrac', cle_couleur: 'gris', modifie_le: H1, idees: [{ uuid: 'a', titre: 'Une', modifie_le: H1 }] },
+            { uuid: 'd', id: 8, libelle: 'Sons', cle_couleur: 'prune', modifie_le: H2, idees: [] }] }] };
+        egal(Core.parseReferentiel(JSON.stringify(brut)).categories, null);
+        brut.categories_effacees = [{ uuid: 'e', vers: 'c', modifie_le: H1 }];
+        var lu = Core.parseReferentiel(JSON.stringify(brut));
+        egal(lu.categories.categories.map(function (c) { return [c.uuid, c.id, c.cible, c.couleur, c.ordre, c.modifie_le]; }),
+          [['c', 7, 'proj:1', 'gris', 0, H1], ['d', 8, 'proj:1', 'prune', 1, H2]]);
+        egal([lu.categories.effacees.length, lu.idees.idees[0].categorie], [1, 'c']);
+      });
+
+      test('fusion des catégories : la plus récente gagne, à heure égale le PC ; numéro et ordre viennent de lui', function () {
+        function fusion(ici, pc, effacees) {
+          return Core.fusionnerCategories([ici], { categories: pc ? [pc] : [], effacees: effacees || [] })
+            .map(function (c) { return [c.libelle, c.id, c.ordre, c.etat, c.vers, Core.aEnvoyer(c)]; });
+        }
+        var pc = rang('c', 'PC', H2, { id: 7, ordre: 1 });
+        egal(fusion(rang('c', 'ici', H1), pc), [['PC', 7, 1, 'active', null, false]]);
+        egal(fusion(rang('c', 'ici', H2), pc), [['PC', 7, 1, 'active', null, false]]);
+        egal(fusion(rang('c', 'ici', H3, { transmis_le: H1 }), pc), [['ici', 7, 1, 'active', null, true]], 'corrigée ici depuis');
+        egal(fusion(Object.assign({ rendu_le: H2 }, pc), pc), [], 'l\'écho ne change rien');
+        egal(fusion(rang('autre', 'ici', H1), null), [], 'une absente n\'est jamais effacée');
+        egal(fusion(rang('c', 'ici', H1), null, [{ uuid: 'c', vers: 'd', modifie_le: H2 }]), [['ici', null, undefined, 'supprimee', 'd', false]]);
+        egal(fusion(rang('c', 'ici', H3), null, [{ uuid: 'c', vers: 'd', modifie_le: H2 }]), [], 'corrigée après sa suppression : elle reste');
+        egal(fusion(supprimee('c', 'd', H1), pc), [['PC', 7, 1, 'active', null, false]], 'supprimée ici, corrigée ensuite au PC');
+        egal(fusion(rang('autre', 'ici', H1), null, [{ uuid: 'inconnue', vers: null, modifie_le: H2 }]), []);
+      });
+
+      test('une idée suit sa catégorie supprimée, sinon le numéro, sinon « Vrac »', function () {
+        var toutes = [rang('a', 'Sons', H1, { id: 4 }), rang('v', 'Vrac', H1, { id: 7 }), supprimee('b', 'a'), supprimee('c', 'b'),
+          supprimee('d', null), supprimee('x', 'y'), supprimee('y', 'x')];
+        function ou(plus) { var c = Core.categorieDe(plus, toutes); return c && c.uuid; }
+        egal([ou({ categorie: 'a' }), ou({ categorie: 'c' }), ou({ categorie: null, categorie_id: 4 })], ['a', 'a', 'a']);
+        egal([ou({ categorie: 'd' }), ou({ categorie: 'inconnue', categorie_id: 99 }), ou({}), ou({ categorie: 'x' })], ['v', 'v', 'v', 'v']);
+        egal(Core.categorieDe({ categorie: 'a' }, []), null);
+      });
+
+      test('un lot emporte toute catégorie que le PC n\'a pas rendue telle quelle, même déjà envoyée', function () {
+        var toutes = [rang('neuve', 'N', H1), rang('connue', 'C', H1, { id: 7, rendu_le: H1 }),
+          rang('changee', 'X', H2, { id: 8, rendu_le: H1 }), Object.assign(supprimee('partie', 'neuve', H2), { rendu_le: H1 })];
+        function noms(categories, idees) { return Core.categoriesDuLot(categories, idees).map(function (c) { return c.uuid; }); }
+        egal(noms(toutes, [{ categorie: 'connue' }]), ['neuve', 'changee', 'partie']);
+        egal(noms(toutes, []), [], 'tout est déjà parti, et rien de neuf à dire');
+        toutes[1] = rang('connue', 'C2', H2, { id: 7, rendu_le: H1, transmis_le: H1 });
+        egal(noms(toutes, []), ['neuve', 'connue', 'changee', 'partie'], 'une seule à dire emmène les autres');
+        // Rendues par le PC, elles ne repartent plus.
+        var rendue = Core.fusionnerCategories([rang('c', 'ici', H1)], { categories: [rang('c', 'ici', H1, { id: 7, ordre: 1 })], effacees: [] });
+        egal(noms(rendue, [{ categorie: 'c' }]), []);
+        var sortie = Core.fusionnerCategories([supprimee('s', 'c', H2)], { categories: [], effacees: [{ uuid: 's', vers: 'c', modifie_le: H2 }] });
+        egal([sortie.length, noms(sortie, [{ categorie: 'c' }])], [1, []]);
+      });
+
+      test('catégories : dans l\'ordre du PC, les neuves à la fin ; un nom se compare sans accents ni majuscules', function () {
+        var triees = Core.trierCategories([rang('n2', 'b', H1, { cree_le: H2 }), rang('p2', 'c', H1, { ordre: 1 }), rang('n1', 'a', H1, { cree_le: H1 }), rang('p1', 'd', H1, { ordre: 0 })]);
+        egal(triees.map(function (c) { return c.uuid; }), ['p1', 'p2', 'n1', 'n2']);
+        egal(Core.nomPropre('  Été   indien '), 'Été indien');
+        egal(Core.categorieDuNom([rang('a', 'Été  indien', H1)], ' ETE indien').uuid, 'a');
+        egal(Core.categorieDuNom([rang('a', 'Été', H1)], 'Étés'), null);
+        egal(Object.keys(Core.COULEURS).length, 12);
+      });
+
+      test('dates : une heure universelle passe à l\'heure d\'ici, une heure d\'ici ne bouge pas', function () {
+        egal(Core.dateHeure('2026-12-24 14:07:31'), '24/12/2026 à 14:07');
+        var d = new Date(2026, 6, 1, 23, 5);
+        egal(Core.dateHeure(d.toISOString()), '01/07/2026 à 23:05');
+        egal([Core.dateHeure(''), Core.dateHeure(null), Core.dateHeure(undefined)].filter(Boolean), []);
       });
 
       // ---- La dictée ----

@@ -189,17 +189,156 @@ body {
   scrollbar-width: none;
 }
 
-.filtres .pastille {
+/* Vue, projet, catégorie : trois formes, les mêmes qu'au PC, pour ne jamais les confondre. Sans
+   teinte (« Tous », « Toutes »), c'est l'ardoise. */
+.filtre {
+  --teinte: var(--ardoise);
   flex: none;
-  padding: 9px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--encre);
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--trait);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.filtre-actif {
+  font-weight: 600;
 }
 
 /* Le nombre à côté d'un filtre : ce qui n'est pas affiché se voit. */
-.pastille-compte {
-  margin-left: 3px;
+.filtre-compte {
   font-size: 14px;
   font-weight: 400;
   opacity: 0.6;
+}
+
+/* Le petit mot qui dit de quelle rangée il s'agit. */
+.filtres-nom {
+  flex: none;
+  align-self: center;
+  font-size: 13px;
+  color: rgba(38, 40, 42, 0.55);
+}
+
+/* La vue : des onglets soulignés, sur toute la largeur. */
+.filtres-vue {
+  gap: 26px;
+  margin-top: 8px;
+  padding-bottom: 0;
+  border-bottom: 1px solid rgba(38, 40, 42, 0.16);
+}
+
+.filtres-vue .filtre {
+  font-size: 17px;
+  color: rgba(38, 40, 42, 0.62);
+  background: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  padding: 6px 1px;
+}
+
+.filtres-vue .filtre-actif {
+  color: var(--encre);
+  border-bottom-color: var(--ardoise);
+}
+
+/* Le projet : des pastilles rondes, avec un point à sa couleur. */
+.filtres-projet .filtre {
+  border-radius: 999px;
+}
+
+.filtres-projet .filtre-actif {
+  background: color-mix(in srgb, var(--teinte) 18%, #ffffff);
+  border-color: var(--teinte);
+  box-shadow: inset 0 0 0 1px var(--teinte);
+}
+
+.filtre-point {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--teinte);
+}
+
+/* La catégorie : des étiquettes carrées, sur un fond à part. */
+.bloc-categories {
+  margin: 12px -16px 0;
+  padding: 4px 16px 12px;
+  background: rgba(52, 80, 90, 0.08);
+}
+
+.bloc-categories-tete {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 34px;
+}
+
+.bloc-categories-tete .filtres-nom {
+  margin-right: auto;
+}
+
+.bloc-categories-tete button {
+  min-height: 42px;
+  font: inherit;
+  font-size: 15px;
+  color: var(--ardoise);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.bloc-categories .filtres {
+  margin-top: 0;
+}
+
+.filtres-categorie .filtre {
+  border-left: 5px solid var(--teinte);
+  border-radius: 4px;
+  padding: 6px 12px 6px 10px;
+}
+
+.filtres-categorie .filtre-actif {
+  background: color-mix(in srgb, var(--teinte) 22%, #ffffff);
+  border-color: var(--teinte);
+}
+
+/* La date et l'heure d'un objet : en haut à droite, petites et grises, au-dessus du titre. */
+.date-objet {
+  align-self: flex-end;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: rgba(38, 40, 42, 0.55);
+}
+
+.date-objet:empty {
+  display: none;
+}
+
+.dates-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 12px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: rgba(38, 40, 42, 0.58);
+}
+
+.dates-note:empty {
+  display: none;
 }
 
 .grille-notes {
@@ -289,10 +428,6 @@ body {
   color: rgba(38, 40, 42, 0.55);
 }
 
-#liste-notes > .bouton {
-  margin-top: 18px;
-}
-
 .titre-archives {
   margin: 26px 0 0;
 }
@@ -350,6 +485,18 @@ body {
   padding: 0 14px;
 }
 
+/* La catégorie d'une idée : carrée, comme son filtre. */
+.choix-categorie {
+  display: inline-flex;
+  max-width: 100%;
+  margin: 0 0 12px;
+  background: #ffffff;
+  border: 1px solid var(--trait);
+  border-left: 5px solid var(--teinte);
+  border-radius: 4px;
+  padding: 0 10px;
+}
+
 .choix-projet-point {
   flex: none;
   width: 11px;
@@ -358,7 +505,8 @@ body {
   background: var(--teinte);
 }
 
-.choix-projet select {
+.choix-projet select,
+.choix-categorie select {
   min-width: 0;
   min-height: 46px;
   font: inherit;
@@ -1109,6 +1257,103 @@ code {
 .feuille-titre {
   margin: 0 0 10px;
   font-size: 21px;
+}
+
+/* ---- Les catégories d'un projet ---- */
+
+/* Une saisie se pose en haut : le clavier couvre le bas de l'écran. */
+.calque-haut {
+  align-items: flex-start;
+}
+
+.ligne-categorie {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  margin-bottom: 8px;
+  font: inherit;
+  text-align: left;
+  color: var(--encre);
+  background: var(--papier);
+  border: 1px solid var(--trait);
+  border-left: 6px solid var(--teinte);
+  border-radius: 6px;
+  padding: 8px 14px 8px 12px;
+  cursor: pointer;
+}
+
+.ligne-categorie-nom {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ligne-categorie-compte {
+  font-size: 14px;
+  color: rgba(38, 40, 42, 0.6);
+}
+
+.categorie-mot {
+  margin: 8px 0 0;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--brique);
+}
+
+.categorie-mot:empty {
+  display: none;
+}
+
+.palette {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.palette button {
+  height: 44px;
+  background: var(--teinte);
+  border: 3px solid var(--creme);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.palette button[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--encre);
+}
+
+.destinations {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.destination {
+  --teinte: var(--trait);
+  min-height: 50px;
+  font: inherit;
+  text-align: left;
+  color: var(--encre);
+  background: var(--papier);
+  border: 1px solid var(--trait);
+  border-left: 6px solid var(--teinte);
+  border-radius: 6px;
+  padding: 8px 14px 8px 12px;
+  cursor: pointer;
+}
+
+.destination[aria-checked="true"] {
+  font-weight: 700;
+  background: color-mix(in srgb, var(--sauge) 26%, #ffffff);
+  box-shadow: 0 0 0 2px var(--sauge);
+}
+
+.destination[aria-checked="true"]::after {
+  content: " ✓";
 }
 
 /* ---- Mini-calendrier maison (jamais le sélecteur système) ---- */

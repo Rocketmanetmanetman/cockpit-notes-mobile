@@ -14,26 +14,26 @@
 
   var NOM_BASE = 'cockpit-notes-mobile';
   var VERSION_BASE = 1;
-  // Les idées (24-12-2026) ont leur base à elles : monter la version de celle des notes l'aurait
-  // bloquée tant qu'une ancienne page restait ouverte.
-  var NOM_BASE_IDEES = 'cockpit-idees-mobile';
+  // Les idées et leurs catégories (24-12-2026) ont chacune leur base : monter la version de celle des
+  // notes l'aurait bloquée tant qu'une ancienne page restait ouverte.
+  var BASES_A_PART = { idees: 'cockpit-idees-mobile', categories: 'cockpit-categories-mobile' };
   var Core = global.Core;
   var base = null;
-  var baseIdees = null;
+  var basesAPart = {};
 
-  function ouvrirIdees() {
-    if (baseIdees) return Promise.resolve(baseIdees);
+  function ouvrirAPart(magasin) {
+    if (basesAPart[magasin]) return Promise.resolve(basesAPart[magasin]);
     return new Promise(function (resoudre, rejeter) {
-      var requete = indexedDB.open(NOM_BASE_IDEES, 1);
+      var requete = indexedDB.open(BASES_A_PART[magasin], 1);
       requete.onupgradeneeded = function () {
-        requete.result.createObjectStore('idees', { keyPath: 'uuid' });
+        requete.result.createObjectStore(magasin, { keyPath: 'uuid' });
       };
       requete.onsuccess = function () {
-        baseIdees = requete.result;
-        resoudre(baseIdees);
+        basesAPart[magasin] = requete.result;
+        resoudre(requete.result);
       };
       requete.onerror = function () {
-        rejeter(requete.error || new Error('base des idées indisponible'));
+        rejeter(requete.error || new Error('base « ' + magasin + ' » indisponible'));
       };
     });
   }
@@ -60,7 +60,7 @@
   }
 
   function transaction(magasins, mode) {
-    return (magasins[0] === 'idees' ? ouvrirIdees() : ouvrir()).then(function (db) {
+    return (BASES_A_PART[magasins[0]] ? ouvrirAPart(magasins[0]) : ouvrir()).then(function (db) {
       return db.transaction(magasins, mode);
     });
   }
@@ -86,14 +86,14 @@
     });
   }
 
-  // Les idées se lisent, s'écrivent et se marquent comme les notes : `sorte` vaut 'idees', et rien
-  // pour les notes.
+  // Les idées et leurs catégories se lisent, s'écrivent et se marquent comme les notes : `sorte` vaut
+  // 'idees' ou 'categories', et rien pour les notes.
 
   // Toutes les notes, corbeille comprise : épinglées, puis les dernières modifiées.
   function listerNotes(sorte) {
     var nom = sorte || 'notes';
     return transaction([nom], 'readonly').then(function (t) {
-      return promesse(t.objectStore(nom).getAll()).then(Core.trierNotes);
+      return promesse(t.objectStore(nom).getAll()).then(sorte === 'categories' ? Core.trierCategories : Core.trierNotes);
     });
   }
 
@@ -114,6 +114,13 @@
     });
   }
 
+  var NAISSANCES = {
+    notes: { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
+    idees: { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
+    categories: { etat: 'active', vers: null, transmis_le: '' },
+  };
+  var INTROUVABLES = { notes: 'Note introuvable.', idees: 'Idée introuvable.', categories: 'Catégorie introuvable.' };
+
   // La SEULE façon d'écrire une note : lire, changer, dater après la version en place, reposer,
   // en une transaction. `naissance` : ce qu'il faut pour la créer si elle n'existe pas encore.
   // Écrire dans une note que le PC vient de jeter la ressort : sinon la frappe irait à la
@@ -124,11 +131,8 @@
       var magasin = t.objectStore(nom);
       var fin = terminee(t);
       return promesse(magasin.get(uuid)).then(function (note) {
-        if (!note && !naissance) throw new Error(nom === 'idees' ? 'Idée introuvable.' : 'Note introuvable.');
-        var suite = Object.assign(
-          { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
-          note || naissance, champs, { uuid: uuid },
-        );
+        if (!note && !naissance) throw new Error(INTROUVABLES[nom]);
+        var suite = Object.assign({}, NAISSANCES[nom], note || naissance, champs, { uuid: uuid });
         if (champs.texte !== undefined && !champs.etat && suite.etat === 'corbeille') suite.etat = 'active';
         suite.modifie_le = Core.heureApres(note && note.modifie_le);
         magasin.put(suite);
@@ -160,6 +164,10 @@
 
   function adopterIdees(recues) {
     return adopter('idees', function (locales) { return Core.fusionnerIdees(locales, recues); });
+  }
+
+  function adopterCategories(recues) {
+    return adopter('categories', function (locales) { return Core.fusionnerCategories(locales, recues); });
   }
 
   function adopter(nom, fusion) {
@@ -242,6 +250,7 @@
     marquerTransmises: marquerTransmises,
     adopterNotes: adopterNotes,
     adopterIdees: adopterIdees,
+    adopterCategories: adopterCategories,
     enregistrerReferentiel: enregistrerReferentiel,
     lireReferentiel: lireReferentiel,
     enregistrerDernierLot: enregistrerDernierLot,
