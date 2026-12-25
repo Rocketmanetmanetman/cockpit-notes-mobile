@@ -766,6 +766,11 @@
     };
   }
 
+  // Une famille d'une seule colonne du même nom ne se dit pas deux fois : une ligne vaut pour les deux.
+  function confondue(colonnes, famille) {
+    return colonnes.length === 1 && replierTexte(colonnes[0].libelle) === replierTexte(famille || '');
+  }
+
   // Les lignes d'un sommaire, famille par famille. Une rangée vide y reste : c'est là qu'on range.
   function lignesRangees(familles, dans) {
     var lignes = [];
@@ -773,8 +778,7 @@
       lignes.push({ cle: 'c:' + c.uuid, libelle: c.libelle, forme: forme, couleur: teinteColonne(c), compte: dans(c) });
     }
     familles.forEach(function (f) {
-      var seule = f.colonnes.length === 1 && replierTexte(f.colonnes[0].libelle) === replierTexte(f.nom || '');
-      if (f.nom === null || seule) return f.colonnes.forEach(function (c) { ligne(c, 'colonne'); });
+      if (f.nom === null || confondue(f.colonnes, f.nom)) return f.colonnes.forEach(function (c) { ligne(c, 'colonne'); });
       lignes.push({
         cle: 'f:' + f.nom, libelle: f.nom, forme: 'famille',
         compte: f.colonnes.reduce(function (n, c) { return n + dans(c); }, 0),
@@ -2623,6 +2627,7 @@
     premiereColonne: premiereColonne,
     colonneDuNeuf: colonneDuNeuf,
     colonneDuNom: colonneDuNom,
+    confondue: confondue,
     daterTicket: daterTicket,
     badgeTicket: badgeTicket,
     projetsDe: projetsDe,

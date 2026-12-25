@@ -605,6 +605,11 @@
         });
       });
 
+      test('une famille et sa seule catégorie du même nom tiennent sur une ligne ; à deux, ou d\'un autre nom, non', function () {
+        var rayons = [rang('s', 'Santé', H1, { famille: 'Sante' }), rang('e', 'Énergie', H1, { famille: 'Maison' })];
+        egal([Core.confondue([rayons[0]], 'Sante'), Core.confondue([rayons[1]], 'Maison'), Core.confondue([rayons[0], rayons[1]], 'Sante'), Core.confondue([rayons[0]], null)], [true, false, false, false]);
+      });
+
       test('idées : chaque ligne ouvre les siennes, la plus récente d\'abord', function () {
         function vus(choix) { return Core.groupesIdees(ECLATS, RAYONS, 'proj:1', choix).map(function (g) { return [g.titre, g.tickets.map(function (n) { return n.uuid; }).join(' ')]; }); }
         egal(vus('tout'), [['Refrains', '2 1'], ['Divers · Musique', '3'], ['Plantes', '4'], ['Vrac', '5']]);

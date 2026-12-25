@@ -22,8 +22,10 @@
   var S = {
     // 'jour', 'notes', 'idees', 'tickets', 'courses' ; et par-dessus : 'note', 'echanges', 'liaison'.
     ecran: 'notes',
-    // L'onglet sous ce qui est posé par-dessus.
-    dessous: 'notes',
+    // Où l'on a laissé chaque onglet : un appui dessus y ramène.
+    laisse: {},
+    // Ce qu'on entoure un instant : la carte ou la ligne d'où l'on revient, ou ce qu'on vient de créer.
+    marque: null,
     notes: [],
     idees: [],
     // Les catégories d'idées, supprimées comprises. Vide tant que le PC n'a pas envoyé les siennes.
@@ -31,10 +33,10 @@
     // Les tickets et leurs colonnes, sur le même modèle.
     tickets: [],
     colonnes: [],
-    // La petite fenêtre du moment, ou `null`. Catégories et colonnes : 'liste', 'saisie', 'suppression',
-    // 'famille', 'famille-neuve', avec leur `sorte`. Ticket ouvert : 'date', 'liens'.
+    // La petite fenêtre du moment, ou `null`. Catégories et colonnes : 'saisie', 'suppression', 'famille',
+    // avec leur `sorte`. Ticket ouvert : 'date', 'liens'.
     feuille: null,
-    // Recherche, filtres et défilement de chaque liste.
+    // Recherche et filtres de chaque liste.
     vues: { jour: vueVierge(), notes: vueVierge(), idees: vueVierge(), tickets: vueVierge() },
     // Le projet du Backlog : le dernier regardé sur ce téléphone.
     backlogProjet: null,
@@ -140,12 +142,10 @@
       // Une recherche cherche partout : elle a son propre choix, et rend l'autre quand on l'efface.
       projetCherche: null,
       rangees: false,
-      // Backlog et Idées : la ligne du sommaire qui est ouverte, et où en était le sommaire.
+      // Backlog et Idées : la ligne du sommaire qui est ouverte.
       choix: null,
-      hautSommaire: 0,
       // « Aujourd'hui » seul : la sorte de choses trouvées qu'on regarde, ou `null` pour toutes.
       trouve: null,
-      defilement: 0,
       // Le projet que les notes montrent vraiment : une page blanche naît là.
       montre: null,
     };
@@ -387,7 +387,8 @@
   function carteNote(n, mots) {
     var apercu = mots ? Core.apercuTrouve(n.texte, mots) : Core.apercuCarte(n.texte);
     return (
-      '<button type="button" class="carte-note" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) + '" data-sorte="notes"' +
+      '<button type="button" class="carte-note' + marqueDe(n.uuid) + '" data-repere="' + ech(n.uuid) +
+      '" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) + '" data-sorte="notes"' +
       ' style="--teinte:' + ech(couleurProjet(n.cible)) + '">' +
       '<span class="date-objet">' + ech(Core.dateHeure(n.modifie_le || n.cree_le)) + '</span>' +
       '<span class="carte-titre">' + ech(apercu.titre) + '</span>' +
@@ -398,6 +399,10 @@
       (mots && n.etat === 'archivee' ? '<span class="carte-epingle">Archivée</span>' : '') +
       '</span></button>'
     );
+  }
+
+  function marqueDe(cle) {
+    return S.marque === cle ? ' carte-tache-neuve' : '';
   }
 
   // Deux colonnes, remplies en alternance : l'ordre se lit de gauche à droite.
@@ -1173,9 +1178,31 @@
     return projets.filter(function (p) { return p.cle === S.vues.idees.projet; })[0] || projetDesIdees() || projets[0] || null;
   }
 
-  // Une ligne du sommaire est-elle ouverte ? « Précédent » la referme.
+  // Une ligne du sommaire est-elle ouverte ?
   function listeOuverte() {
-    return !!S.vues[S.ecran] && S.vues[S.ecran].choix !== null;
+    return S.ecran in PLACES && S.vues[S.ecran].choix !== null;
+  }
+
+  // Les deux onglets qui ont un sommaire, et ce qui y range.
+  var PLACES = { tickets: 'colonnes', idees: 'categories' };
+
+  function lignesDe(sorte, cible) {
+    return sorte === 'tickets' ? Core.sommaireBacklog(visibles(S.tickets), S.colonnes, cible)
+      : Core.sommaireIdees(ideesMontrees(), rangsIdees(), cible);
+  }
+
+  function contient(sorte, cible, choix, uuid) {
+    return (sorte === 'tickets' ? Core.groupesBacklog(visibles(S.tickets), S.colonnes, cible, choix)
+      : Core.groupesIdees(ideesMontrees(), rangsIdees(), cible, choix)).some(function (g) {
+      return g.tickets.some(function (n) { return n.uuid === uuid; });
+    });
+  }
+
+  // La ligne d'une famille : celle qui n'a qu'une catégorie de son nom n'a pas la sienne.
+  function ligneDeFamille(sorte, cible, nom) {
+    if (lignesDe(sorte, cible).some(function (l) { return l.cle === 'f:' + nom; })) return 'f:' + nom;
+    var c = rangsDuProjet(PLACES[sorte], cible).filter(function (x) { return x.famille === nom; })[0];
+    return c ? 'c:' + c.uuid : null;
   }
 
   var VIDES = {
@@ -1231,23 +1258,29 @@
     return sommaire('categories', projets, projet, comptes, lignes, gestionCategories() && projet !== SANS_PROJET);
   }
 
-  // `gestes` : peut-on ranger ici ?
+  // `gestes` : peut-on ranger ici ? Chaque famille et chaque catégorie a alors son « ⋯ ».
   function sommaire(sorte, projets, projet, comptes, lignes, gestes) {
     var r = RANGS[sorte];
+    function plus(l) {
+      if (!gestes || !/^[cf]:/.test(l.cle)) return '';
+      var c = l.cle.charAt(0) === 'c' && categorieNommee(sorte, l.cle.slice(2));
+      return '<button type="button" class="ligne-plus" data-action="ligne-modifier" data-cle="' + ech(l.cle) + '" aria-label="Modifier ' +
+        (c ? 'la ' + r.nom + ' « ' + ech(Core.nomSitue(c, S[sorte])) : 'la famille « ' + ech(l.libelle)) + ' »">⋯</button>';
+    }
     return (
       rangeeFiltres('projet', r.contenu, 'backlog-projet', projet.cle, projets.map(function (p) {
         return { cle: p.cle, nom: p.nom, couleur: couleurProjet(p.cle), compte: comptes[p.cle] || 0 };
       })) +
-      '<nav class="sommaire" aria-label="Sommaire">' + lignes.map(function (l) {
-        return '<button type="button" class="sommaire-ligne sommaire-' + l.forme +
+      '<nav class="sommaire' + (gestes ? ' sommaire-range' : '') + '" aria-label="Sommaire">' + lignes.map(function (l) {
+        return '<div class="sommaire-rang rang-' + l.forme + marqueDe(l.cle) + '" data-repere="' + ech(l.cle) + '">' +
+          '<button type="button" class="sommaire-ligne sommaire-' + l.forme +
           (l.cle === 'prioritaires' && l.compte > 0 ? ' sommaire-rouge' : '') + '" data-action="backlog-choix" data-cle="' +
           ech(l.cle) + '"' + (l.couleur ? ' style="--teinte:' + ech(l.couleur) + '"' : '') + '>' +
-          '<span class="sommaire-nom">' + ech(l.libelle) + '</span><span class="filtre-compte">' + l.compte + '</span></button>';
+          '<span class="sommaire-nom">' + ech(l.libelle) + '</span><span class="filtre-compte">' + l.compte + '</span></button>' + plus(l) + '</div>';
       }).join('') + '</nav>' +
       (gestes ? '<div class="sommaire-gestes">' +
         '<button type="button" data-action="categorie-nouvelle">+ ' + majuscule(r.nom) + '</button>' +
-        '<button type="button" data-action="famille-nouvelle">+ Famille</button>' +
-        '<button type="button" data-action="categories-ouvrir">Modifier les ' + r.nom + 's</button></div>' : '')
+        '<button type="button" data-action="famille-nouvelle">+ Famille</button></div>' : '')
     );
   }
 
@@ -1293,9 +1326,9 @@
     var badge = Core.badgeTicket(t, fait || jete, ou.maintenant);
     return (
       '<article class="carte-tache' + (t.prioritaire && !fait && !jete ? ' carte-tache-prioritaire' : '') +
-      (fait ? ' carte-tache-faite' : '') + (t.uuid === S.montreNeuf ? ' carte-tache-neuve' : '') + (ou.jour ? ' carte-jour' : '') +
+      (fait ? ' carte-tache-faite' : '') + marqueDe(t.uuid) + (ou.jour ? ' carte-jour' : '') +
       (ou.jour && badge ? ' carte-datee' : '') +
-      '" data-ticket="' + ech(t.uuid) + '">' +
+      '" data-ticket="' + ech(t.uuid) + '" data-repere="' + ech(t.uuid) + '">' +
       (jete || ou.jour ? '' : '<button type="button" class="tache-rond" data-action="ticket-rond" data-uuid="' + ech(t.uuid) +
         '" aria-pressed="' + fait + '" aria-label="' + ech((fait ? 'Remettre à faire « ' : 'Terminer « ') + apercu.titre) +
         ' »"><span aria-hidden="true">✓</span></button>') +
@@ -1311,7 +1344,7 @@
 
   // La même, sans rond : une idée ne se termine pas.
   function carteIdee(n, ou) {
-    return '<article class="carte-tache' + (n.uuid === S.montreNeuf ? ' carte-tache-neuve' : '') + '">' +
+    return '<article class="carte-tache' + marqueDe(n.uuid) + '" data-repere="' + ech(n.uuid) + '">' +
       corpsCarte(n, 'idees', ou, apercuDe(n, ou), ou.place(n), '',
         (n.epinglee ? '<span class="carte-epingle">Épinglée</span>' : '') +
         (n.etat === 'archivee' && ou.ditColonne ? '<span class="carte-epingle">De côté</span>' : '')) + '</article>';
@@ -1582,10 +1615,10 @@
 
   // Ce que range l'écran du moment, et pour quel projet.
   function rangementMontre() {
-    return { sorte: S.ecran === 'tickets' ? 'colonnes' : 'categories', cible: projetMontre(S.ecran).cle };
+    return { sorte: PLACES[S.ecran], cible: projetMontre(S.ecran).cle };
   }
 
-  // -- Catégories d'idées et colonnes de tickets : la liste, un nom et une couleur, où va ce qu'elles
+  // -- Catégories d'idées et colonnes de tickets : un nom et une couleur, une famille, où va ce qu'elles
   // portent. Les mêmes fenêtres pour les deux ; `sorte` dit laquelle, et ceci ce qui change : --
   var RANGS = {
     categories: {
@@ -1630,21 +1663,23 @@
   // Ce que valent les noms tapés : un nom déjà pris donne la catégorie qui le porte ; en renommer une ne
   // les réunit pas toute seule. `pourquoi` : ce qui manque encore pour que le bouton s'allume.
   function etatSaisie(f) {
-    if (f.quoi === 'famille-neuve') return etatFamilleNeuve(f);
+    if (f.quoi === 'famille') return etatFamille(f);
     var nom = Core.nomPropre(f.nom);
     var pourquoi = nom === '' ? 'Donne-lui un nom.' : '';
-    if (f.quoi === 'famille') {
-      var famille = familleVoulue(f.sorte, f.cible, nom, f.ancienne);
-      return {
-        nom: famille.nom, bouton: 'Enregistrer', possible: nom !== '', pourquoi: pourquoi,
-        mot: famille.connue ? '« ' + famille.nom + ' » existe déjà : elles seront réunies.' : '',
-      };
-    }
-    var jumelle = Core.colonneDuNom(rangsDuProjet(f.sorte, f.cible), f.nom, f.famille);
+    // Seule dans une famille de son nom, une même ligne vaut pour les deux : les deux changent de nom, sans
+    // quoi la ligne se dédouble.
+    var ensemble = !!f.confondue && !f.familleNeuve && f.famille === f.confondue;
+    var voulue = ensemble ? familleVoulue(f.sorte, f.cible, nom, f.confondue) : familleVoulue(f.sorte, f.cible, f.famille);
+    var famille = voulue.nom;
+    var jumelle = Core.colonneDuNom(rangsDuProjet(f.sorte, f.cible), f.nom, famille);
     var modifiee = f.uuid ? categorieNommee(f.sorte, f.uuid) : null;
     var bouton = f.uuid ? 'Enregistrer' : 'Créer';
     if (!jumelle || (modifiee && jumelle.uuid === f.uuid)) {
-      return { nom: nom, bouton: bouton, mot: '', possible: nom !== '', pourquoi: pourquoi };
+      return {
+        nom: nom, famille: famille, bouton: bouton, possible: nom !== '', pourquoi: pourquoi,
+        mot: !ensemble || nom === '' || famille === f.confondue ? ''
+          : voulue.connue ? '« ' + famille + ' » est déjà une famille : elle la rejoindra.' : 'Sa famille, « ' + f.confondue + ' », change de nom avec elle.',
+      };
     }
     if (!f.uuid) {
       return {
@@ -1660,25 +1695,33 @@
     };
   }
 
-  // Une famille n'existe que si une catégorie la porte : il en faut une, cochée ou écrite.
-  function etatFamilleNeuve(f) {
+  // Une famille n'existe que si une catégorie la porte : il en faut une, cochée ou écrite. `f.ancienne` : celle
+  // qu'on modifie ; ce qu'on y décoche se retrouve sans famille.
+  function etatFamille(f) {
     var r = RANGS[f.sorte];
     var siennes = rangsDuProjet(f.sorte, f.cible).filter(ordinaire);
-    var famille = familleVoulue(f.sorte, f.cible, f.nom);
+    var famille = familleVoulue(f.sorte, f.cible, f.nom, f.ancienne);
     var neuve = Core.nomPropre(f.neuve);
     var cochees = siennes.filter(function (c) { return f.cochees.indexOf(c.uuid) !== -1; });
-    var noms = siennes.filter(function (c) { return cochees.indexOf(c) !== -1 || (famille.connue && c.famille === famille.nom); })
-      .map(function (c) { return c.libelle; }).concat(neuve || []);
-    var plis = noms.map(Core.replierTexte);
-    var double = noms.filter(function (nom, i) { return plis.indexOf(plis[i]) !== i; })[0];
+    var sorties = !f.ancienne ? [] : siennes.filter(function (c) { return c.famille === f.ancienne && cochees.indexOf(c) === -1; });
+    function deux(noms) {
+      var plis = noms.map(Core.replierTexte);
+      return noms.filter(function (nom, i) { return plis.indexOf(plis[i]) !== i; })[0];
+    }
+    function nomDe(c) { return c.libelle; }
+    var double = deux(siennes.filter(function (c) { return cochees.indexOf(c) !== -1 || (famille.connue && c.famille === famille.nom); })
+      .map(nomDe).concat(neuve || []));
+    var doubleSans = sorties.length === 0 ? undefined
+      : deux(siennes.filter(function (c) { return cochees.indexOf(c) === -1 && (!c.famille || sorties.indexOf(c) !== -1); }).map(nomDe));
     var pourquoi = !famille.nom ? 'Donne un nom à la famille.'
-      : cochees.length === 0 && !neuve ? 'Coche au moins une ' + r.nom + ', ou écris-en une nouvelle.'
+      : cochees.length === 0 && !neuve ? 'Coche au moins une ' + r.nom + (f.ancienne ? ', ou supprime la famille.' : ', ou écris-en une nouvelle.')
         : double ? 'Il y aurait deux « ' + double + ' » dans cette famille : ' + (cochees.length > 1 ? 'décoche-en une.' : 'change un des deux noms.')
-          : neuve && siennes.length >= r.max ? 'Un projet a ' + r.max + ' ' + r.nom + 's au plus : coche-en qui existent déjà.' : '';
+          : doubleSans ? 'Il y aurait deux « ' + doubleSans + ' » sans famille : garde celle-ci cochée.'
+            : neuve && siennes.length >= r.max ? 'Un projet a ' + r.max + ' ' + r.nom + 's au plus : coche-en qui existent déjà.' : '';
     return {
-      nom: famille.nom, connue: famille.connue, cochees: cochees, neuve: neuve, possible: pourquoi === '', pourquoi: pourquoi,
-      bouton: famille.connue ? 'Les y ranger' : 'Créer la famille',
-      mot: famille.connue ? '« ' + famille.nom + ' » existe déjà : elles la rejoindront.' : '',
+      nom: famille.nom, connue: famille.connue, cochees: cochees, sorties: sorties, neuve: neuve, possible: pourquoi === '', pourquoi: pourquoi,
+      bouton: f.ancienne ? 'Enregistrer' : famille.connue ? 'Les y ranger' : 'Créer la famille',
+      mot: !famille.connue ? '' : '« ' + famille.nom + ' » existe déjà : elles ' + (f.ancienne ? 'seront réunies.' : 'la rejoindront.'),
     };
   }
 
@@ -1697,36 +1740,12 @@
 
   function feuilleHtml(f) {
     return f.quoi === 'date' ? feuilleDate(f) : f.quoi === 'liens' ? feuilleLiens(f)
-      : f.quoi === 'famille' ? feuilleFamille(f) : f.quoi === 'famille-neuve' ? feuilleFamilleNeuve(f) : feuilleCategories(f);
+      : f.quoi === 'famille' ? feuilleFamille(f) : feuilleCategories(f);
   }
 
   function feuilleCategories(f) {
     var r = RANGS[f.sorte];
     var siennes = rangsDuProjet(f.sorte, f.cible);
-    if (f.quoi === 'liste') {
-      var ligne = function (c) {
-        var nb = activesDe(f.sorte, c).length;
-        return '<button type="button" class="ligne-categorie" data-action="categorie-modifier" data-uuid="' + ech(c.uuid) +
-          '" style="--teinte:' + ech(Core.teinteColonne(c)) + '"><span class="ligne-categorie-nom">' + ech(c.libelle) + '</span>' +
-          '<span class="ligne-categorie-compte">' + (nb === 0 ? 'vide' : nbDe(f.sorte, nb)) + '</span>' +
-          '<span aria-hidden="true">›</span></button>';
-      };
-      var familles = Core.rangeesColonnes(S[f.sorte], f.cible).familles;
-      return (
-        '<div class="calque" data-action="feuille-fermer"><div class="feuille" data-stop="1">' +
-        '<h3 class="feuille-titre">' + majuscule(r.nom) + 's de ' + ech((projetConnu(f.cible) || {}).nom || '') + '</h3>' +
-        familles.map(function (famille) {
-          return (famille.nom !== null
-            ? '<button type="button" class="ligne-famille" data-action="famille-modifier" data-cle="' + ech(famille.nom) + '">' +
-              '<span>' + ech(famille.nom) + '</span><span class="ligne-famille-geste">Modifier la famille</span></button>'
-            : familles.length > 1 ? '<p class="ligne-famille">Sans famille</p>' : '') + famille.colonnes.map(ligne).join('');
-        }).join('') +
-        '<button type="button" class="bouton bouton-doux" data-action="categorie-nouvelle">+ Nouvelle ' + r.nom + '</button>' +
-        '<button type="button" class="bouton bouton-doux" data-action="famille-nouvelle">+ Nouvelle famille</button>' +
-        '<button type="button" class="bouton bouton-fort" data-action="feuille-fermer">Fermer</button>' +
-        '</div></div>'
-      );
-    }
     if (f.quoi === 'saisie') {
       var saisie = etatSaisie(f);
       return (
@@ -1775,7 +1794,7 @@
 
   function champNom(f, invite, saisie) {
     return '<input class="champ" id="categorie-nom" autocomplete="off" placeholder="' + invite + '" aria-label="' + invite +
-      '" maxlength="' + (f.quoi === 'famille' ? 40 : 80) + '" value="' + ech(f.nom) + '">' +
+      '" maxlength="' + (f.quoi === 'famille' || f.confondue ? 40 : 80) + '" value="' + ech(f.nom) + '">' +
       '<p class="categorie-mot" id="categorie-mot">' + ech(saisie.mot) + '</p>';
   }
 
@@ -1796,53 +1815,55 @@
     valider.disabled = !saisie.possible;
   }
 
-  // La famille d'une colonne ou d'une catégorie : une qui existe, ou un nom neuf.
+  // La famille d'une colonne ou d'une catégorie : une qui existe, aucune, ou un nom neuf.
   function choixFamille(f) {
-    var familles = famillesDe(f.sorte, f.cible);
-    if (f.familleNeuve) {
-      return '<input class="champ champ-famille" id="colonne-famille" autocomplete="off" maxlength="40" ' +
-        'placeholder="Nom de la famille" aria-label="Nom de la famille" value="' + ech(f.famille) + '">';
+    function pastille(cle, texte) {
+      return '<button type="button" class="pastille-famille" role="radio" data-action="colonne-famille" data-cle="' + ech(cle) + '" aria-checked="' +
+        (cle === (f.familleNeuve ? '+' : f.famille || '')) + '">' + ech(texte) + '</button>';
     }
     return (
-      '<select class="champ champ-famille" data-action="colonne-famille" aria-label="Famille de la ' + RANGS[f.sorte].nom + '">' +
-      '<option value="">Sans famille</option>' + familles.map(function (nom) {
-        return '<option value="' + ech(nom) + '"' + (nom === f.famille ? ' selected' : '') + '>Famille « ' + ech(nom) + ' »</option>';
-      }).join('') + '<option value="+">+ Nouvelle famille…</option></select>'
+      '<p class="explication">Sa famille :</p>' +
+      '<div class="pastilles-famille" role="radiogroup" aria-label="Famille de la ' + RANGS[f.sorte].nom + '">' +
+      famillesDe(f.sorte, f.cible).map(function (nom) { return pastille(nom, nom); }).join('') +
+      pastille('', 'Sans famille') + pastille('+', '+ Nouvelle famille') + '</div>' +
+      '<input class="champ champ-famille" id="colonne-famille" autocomplete="off" maxlength="40"' + (f.familleNeuve ? '' : ' hidden') +
+      ' placeholder="Nom de la famille" aria-label="Nom de la famille" value="' + ech(f.familleNeuve ? f.famille : '') + '">'
     );
   }
 
+  // Sans redessiner : le clavier du nom reste ouvert.
+  function choisirFamille(cle) {
+    var champ = document.getElementById('colonne-famille');
+    S.feuille.familleNeuve = cle === '+';
+    S.feuille.famille = cle === '+' ? champ.value : cle;
+    champ.hidden = cle !== '+';
+    racine().querySelectorAll('.pastille-famille').forEach(function (p) { p.setAttribute('aria-checked', String(p.dataset.cle === cle)); });
+    if (cle === '+') champ.focus();
+    repeindreSaisie();
+  }
+
+  // Une famille, neuve ou non : son nom, et ce qu'elle range.
   function feuilleFamille(f) {
     var saisie = etatSaisie(f);
     var r = RANGS[f.sorte];
+    var invite = '+ Ajouter une ' + r.nom;
+    var rangees = Core.rangeesColonnes(S[f.sorte], f.cible).familles.reduce(function (liste, famille) { return liste.concat(famille.colonnes); }, []);
+    // Les siennes d'abord.
+    var siennes = f.ancienne ? rangees.filter(function (c) { return c.famille === f.ancienne; }) : [];
     return (
       '<div class="calque calque-haut"><div class="feuille" data-stop="1">' +
-      '<h3 class="feuille-titre">Modifier la famille</h3>' + champNom(f, 'Nom de la famille', saisie) + boutonValider(saisie) +
-      '<button type="button" class="bouton bouton-danger" data-action="famille-supprimer">Supprimer la famille</button>' +
-      '<p class="explication">La supprimer garde ses ' + r.nom + 's et leurs ' + NOMS[r.contenu] + 's.</p>' +
-      '<button type="button" class="bouton bouton-doux" data-action="feuille-retour">Annuler</button>' +
-      '</div></div>'
-    );
-  }
-
-  function feuilleFamilleNeuve(f) {
-    var saisie = etatSaisie(f);
-    var nom = RANGS[f.sorte].nom;
-    var invite = 'Une nouvelle ' + nom + ' (facultatif)';
-    var familles = Core.rangeesColonnes(S[f.sorte], f.cible).familles;
-    return (
-      '<div class="calque calque-haut"><div class="feuille" data-stop="1">' +
-      '<h3 class="feuille-titre">Nouvelle famille</h3>' + champNom(f, 'Nom de la famille', saisie) +
+      '<h3 class="feuille-titre">' + (f.ancienne ? 'Modifier la famille' : 'Nouvelle famille') + '</h3>' + champNom(f, 'Nom de la famille', saisie) +
       '<p class="explication">Ce qu\'elle range :</p>' +
-      (familles.length === 0 ? '' : '<div class="destinations cases-famille" role="group" aria-label="' + majuscule(nom) + 's à y ranger">' +
-        familles.map(function (famille) {
-          return famille.colonnes.map(function (c) {
-            return destination(c.uuid, c.libelle + (c.famille ? ' · ' + c.famille : ''), f.cochees.indexOf(c.uuid) !== -1,
-              Core.teinteColonne(c), true);
-          }).join('');
+      (rangees.length === 0 ? '' : '<div class="destinations cases-famille" role="group" aria-label="' + majuscule(r.nom) + 's à y ranger">' +
+        siennes.concat(rangees.filter(function (c) { return siennes.indexOf(c) === -1; })).map(function (c) {
+          return destination(c.uuid, c.libelle + (c.famille && c.famille !== f.ancienne ? ' · ' + c.famille : ''), f.cochees.indexOf(c.uuid) !== -1,
+            Core.teinteColonne(c), true);
         }).join('') + '</div>') +
       '<input class="champ" id="famille-contenu" autocomplete="off" maxlength="80" placeholder="' + invite + '" aria-label="' + invite +
       '" value="' + ech(f.neuve) + '">' +
       boutonValider(saisie) +
+      (!f.ancienne ? '' : '<button type="button" class="bouton bouton-danger" data-action="famille-supprimer">Supprimer la famille</button>' +
+        '<p class="explication">La supprimer garde ses ' + r.nom + 's et leurs ' + NOMS[r.contenu] + 's.</p>') +
       '<button type="button" class="bouton bouton-doux" data-action="feuille-retour">Annuler</button>' +
       '</div></div>'
     );
@@ -1886,6 +1907,7 @@
     feuilleMontree = S.feuille;
     if (S.feuille && S.feuille.haut) racine().querySelector('.feuille').scrollTop = S.feuille.haut;
     window.scrollTo(0, defilement);
+    accorderBientot();
   }
 
   // Où en est chaque rangée de filtres. À remettre après un redessin ; une rangée qui apparaît se
@@ -2222,6 +2244,38 @@
         );
       }).join('')
     );
+  }
+
+  // « Ma liste » et « Mes articles » : comme deux onglets, on retrouve chacun où on l'a laissé.
+  function changerVueCourses(vue) {
+    if (vue === S.vueCourses) {
+      oublierPrecision();
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    for (var rang = chemin.length - 1; rang >= 0 && chemin[rang].ecran === 'courses'; rang--) {
+      if (chemin[rang].reste.vueCourses === vue) return revenirA(rang);
+    }
+    oublierPrecision();
+    avancer();
+    Object.assign(S, { vueCourses: vue, saisieCourses: null });
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  // La précision ouverte sous un article. Refermée, la page reste où elle est.
+  function oublierPrecision() {
+    if (S.saisieCourses && chemin.length > 0 && chemin[chemin.length - 1].ecran === 'courses' && !chemin[chemin.length - 1].reste.saisieCourses) {
+      chemin.pop();
+      accorderBientot();
+    }
+    S.saisieCourses = null;
+  }
+
+  function fermerPrecision() {
+    oublierPrecision();
+    render();
   }
 
   // ⚠️ « Pris » ne décoche rien : « je le veux » et « je l'ai » sont deux gestes.
@@ -2661,72 +2715,261 @@
     if (lu !== Core.ecrireModeleRiche(lireRiche(temoin, null).lignes)) rangerTexteRiche(riche, lu);
   }
 
-  // ---- Les écrans posés par-dessus, et le bouton « précédent » du téléphone ----
+  // ---- Le chemin, et « précédent » (25-12-2026) -----------------------------------
   //
-  // Une note, les échanges, la liaison ajoutent UNE entrée à l'historique : le geste retour
-  // d'Android les referme au lieu de quitter l'application.
-  var retourVoulu = false;
+  // `chemin` : les endroits d'où l'on vient, le plus ancien d'abord. Chaque pas en avant y range l'endroit
+  // qu'on quitte (`avancer`) ; « précédent » le rend tel quel, position comprise (`revenirA`). À ne pas défaire :
+  //  - l'historique du navigateur a une entrée par pas, numérotée. Il suit le chemin, jamais l'inverse, et
+  //    `accorder` est le seul à y toucher ;
+  //  - ⚠️ une entrée ne s'ajoute qu'après un appui. Au bouton « précédent » du téléphone, Chrome saute celles
+  //    qu'une page ajoute d'elle-même : deux retours de suite quittaient l'application. Pour rester où l'on
+  //    est après un retour (texte pas gardé, question posée), on repart en AVANT, sans rien ajouter ;
+  //  - la position est à nous (`scrollRestoration`) : le navigateur remettrait la sienne par-dessus.
+  var chemin = [];
+  // Où en est l'historique, jusqu'où il a des entrées, où il est en train d'aller.
+  var histo = 0;
+  var plafond = 0;
+  var voyage = null;
+  var minuteurVoyage = null;
+  // Un appui depuis le dernier retour ?
+  var appui = false;
+  // Une note est en train de se garder pour se fermer ; les retours reçus pendant ce temps.
+  var fermeture = false;
+  var retours = 0;
 
   function estDessus() {
     return S.ecran === 'note' || S.ecran === 'echanges' || S.ecran === 'liaison';
   }
 
-  // Y a-t-il quelque chose que « précédent » doit refermer ?
-  function estPose() {
-    return estDessus() || S.feuille !== null || listeOuverte();
+  function questionPosee() {
+    return !!(S.confirmation || S.calendrier || S.depot);
   }
 
-  function empiler() {
-    if (!history.state || !history.state.dessus) history.pushState({ dessus: true }, '');
+  // Une page laissée ouverte par une version d'avant n'avait qu'une entrée, sans numéro.
+  function rangHistorique() {
+    var etat = history.state || {};
+    return etat.rang || (etat.dessus ? 1 : 0);
   }
 
-  // Une entrée d'historique tant qu'il y a quelque chose à refermer, aucune sinon. ⚠️ Un seul retour à
-  // la fois : deux de suite quitteraient l'application.
-  function accorderHistorique() {
-    if (estPose()) empiler();
-    else if (history.state && history.state.dessus && !retourVoulu) {
-      retourVoulu = true;
-      history.back();
+  // Autant d'entrées que de pas ; une question posée en est un. Ce qui manque attend un appui.
+  function accorder() {
+    if (voyage !== null || fermeture) return;
+    var voulu = chemin.length + (questionPosee() ? 1 : 0);
+    if (histo < voulu && appui) {
+      while (histo < voulu) {
+        histo += 1;
+        history.pushState({ rang: histo }, '');
+      }
+      plafond = histo;
+      return;
+    }
+    var but = Math.min(voulu, plafond);
+    if (but === histo) return;
+    voyage = but;
+    history.go(but - histo);
+    // Le navigateur n'a pas bougé : on repart de là où il est.
+    minuteurVoyage = setTimeout(function () {
+      voyage = null;
+      histo = plafond = rangHistorique();
+    }, 1500);
+  }
+
+  // Une fois le geste fini : fermer deux fenêtres recule de deux entrées d'un coup.
+  var accordPrevu = false;
+  function accorderBientot() {
+    if (accordPrevu) return;
+    accordPrevu = true;
+    Promise.resolve().then(function () {
+      accordPrevu = false;
+      accorder();
+    });
+  }
+
+  function surRetour() {
+    var rang = rangHistorique();
+    // Ce que le téléphone a reculé, en plus de ce qu'on avait demandé.
+    retours += Math.max(0, (voyage === null ? histo : voyage) - rang);
+    clearTimeout(minuteurVoyage);
+    voyage = null;
+    histo = rang;
+    plafond = Math.max(plafond, rang);
+    appui = false;
+    suivreRetours();
+  }
+
+  function suivreRetours() {
+    while (retours > 0 && !fermeture) {
+      retours -= 1;
+      reculer();
+    }
+    accorderBientot();
+  }
+
+  // La version d'une carte : changée, elle a pu changer de place dans sa liste.
+  function versionDe(cle) {
+    var n = dansLaListe('notes', cle) || dansLaListe('idees', cle) || dansLaListe('tickets', cle);
+    return n ? n.modifie_le : undefined;
+  }
+
+  // Les cartes et les lignes à l'écran, et à quelle hauteur : celle qu'on touche d'abord, puis ses voisines.
+  function reperes(touche) {
+    var carte = touche && touche.closest('[data-repere]');
+    var vus = [].filter.call(racine().querySelectorAll('[data-repere]'), function (e) {
+      var place = e.getBoundingClientRect();
+      return place.bottom > 0 && place.top < window.innerHeight;
+    });
+    var rang = Math.max(0, vus.indexOf(carte));
+    return vus.map(function (e, i) {
+      return { cle: e.dataset.repere, haut: e.getBoundingClientRect().top, version: versionDe(e.dataset.repere), loin: Math.abs(i - rang) };
+    }).sort(function (a, b) { return a.loin - b.loin; });
+  }
+
+  // Tout ce qu'il faut pour revenir ici. `touche` : ce sur quoi on appuie pour en partir.
+  function endroit(touche) {
+    var carte = touche && touche.closest('[data-repere]');
+    return {
+      ecran: S.ecran, feuille: S.feuille, vue: Object.assign({}, S.vues[S.ecran]),
+      reste: S.ecran === 'tickets' ? { backlogProjet: S.backlogProjet }
+        : S.ecran === 'courses' ? { vueCourses: S.vueCourses, rechercheCourses: S.rechercheCourses, saisieCourses: S.saisieCourses } : {},
+      haut: window.scrollY, reperes: reperes(touche), marque: carte ? carte.dataset.repere : null,
+    };
+  }
+
+  // Un endroit où l'on n'est pas encore allé.
+  function endroitNeuf(ecran, vue, plus) {
+    return Object.assign({ ecran: ecran, feuille: null, vue: vue || {}, reste: {}, haut: 0, reperes: [], marque: null }, plus);
+  }
+
+  // Un pas en avant : à appeler AVANT de changer d'écran.
+  function avancer(touche) {
+    chemin.push(endroit(touche));
+    accorderBientot();
+  }
+
+  function revenirA(rang) {
+    var la = chemin[rang];
+    chemin.length = rang;
+    poser(la);
+  }
+
+  function poser(e) {
+    // Fermés de n'importe quelle façon, les liens se gardent.
+    if (S.feuille && S.feuille.quoi === 'liens' && S.feuille !== e.feuille) rangerLiens();
+    if (TITRES[S.ecran] && S.ecran !== e.ecran) S.laisse[S.ecran] = endroit();
+    if (e.reste.backlogProjet && e.reste.backlogProjet !== S.backlogProjet) {
+      Store.ecrireMeta('backlog_projet', e.reste.backlogProjet).catch(function () {});
+    }
+    S.ecran = e.ecran;
+    S.feuille = e.feuille;
+    if (S.vues[e.ecran]) Object.assign(S.vues[e.ecran], e.vue);
+    Object.assign(S, e.reste);
+    entourer(e.marque, e.centre ? 4000 : 2000);
+    render();
+    window.scrollTo(0, e.haut);
+    var carte = racine().querySelector('.carte-tache-neuve');
+    if (carte && e.centre) return carte.scrollIntoView({ block: 'center' });
+    caler(e);
+    if (carte && e.voir && !aLEcran(carte)) carte.scrollIntoView({ block: 'center' });
+    // Les cartes d'une recherche n'ont leur vraie hauteur qu'une fois dessinées.
+    if (racine().querySelector('.groupe-cherche')) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () { if (S.ecran === e.ecran) caler(e); });
+      });
     }
   }
 
-  function poserDessus(ecran) {
-    if (!estDessus()) S.dessous = S.ecran;
+  // Remet à sa hauteur la carte touchée. Corrigée, elle a pu partir en tête de liste : c'est alors sa voisine
+  // qui sert de repère, et l'écran ne bouge pas.
+  function caler(e) {
+    var cartes = [].slice.call(racine().querySelectorAll('[data-repere]'));
+    e.reperes.some(function (r) {
+      if (versionDe(r.cle) !== r.version) return false;
+      // Le même ticket peut se montrer deux fois : à sa date, et dans les rappels.
+      var ecarts = cartes.filter(function (c) { return c.dataset.repere === r.cle; })
+        .map(function (c) { return c.getBoundingClientRect().top - r.haut; })
+        .sort(function (a, b) { return Math.abs(a) - Math.abs(b); });
+      if (ecarts.length > 0 && Math.abs(ecarts[0]) >= 1) window.scrollBy(0, ecarts[0]);
+      return ecarts.length > 0;
+    });
+  }
+
+  function aLEcran(carte) {
+    var place = carte.getBoundingClientRect();
+    var bas = racine().querySelector('.onglets');
+    return place.top >= 0 && place.bottom <= (bas ? bas.getBoundingClientRect().top : window.innerHeight);
+  }
+
+  // Ce qu'on entoure, le temps de le retrouver des yeux.
+  var minuteurMarque = null;
+  function entourer(cle, duree) {
+    clearTimeout(minuteurMarque);
+    S.marque = cle;
+    if (!cle) return;
+    minuteurMarque = setTimeout(function () {
+      S.marque = null;
+      racine().querySelectorAll('.carte-tache-neuve').forEach(function (carte) { carte.classList.remove('carte-tache-neuve'); });
+    }, duree);
+  }
+
+  function poserDessus(ecran, touche) {
+    // Une note qui en remplace une autre n'est pas un pas de plus.
+    if (S.ecran !== 'note') avancer(touche);
     S.ecran = ecran;
-    empiler();
     render();
     window.scrollTo(0, 0);
   }
 
-  function refermer() {
-    S.ecran = S.dessous;
-    render();
-    window.scrollTo(0, S.vues[S.ecran] ? S.vues[S.ecran].defilement : 0);
-    accorderHistorique();
+  // Un onglet n'est qu'une fois dans le chemin : y revenir ramène là où on l'avait laissé, et le chemin
+  // reprend de là. Sans quoi passer de l'un à l'autre l'allongerait sans fin.
+  function allerOnglet(cible) {
+    for (var rang = chemin.length - 1; rang >= 0; rang--) {
+      if (chemin[rang].ecran === cible) return revenirA(rang);
+    }
+    avancer();
+    poser(S.laisse[cible] || endroitNeuf(cible));
   }
 
-  // « ← » à l'écran et « précédent » du téléphone font la même chose.
+  // Le « ← » d'une liste, et un second appui sur son onglet. Arrivé droit sur la liste, sans passer par le
+  // sommaire, celui-ci s'ouvre à sa place.
+  function auSommaire() {
+    var vue = S.vues[S.ecran];
+    if (listeOuverte() || (S.ecran in PLACES && vue.recherche.trim() !== '')) {
+      var rang = chemin.length;
+      while (rang > 0 && chemin[rang - 1].ecran === S.ecran) {
+        rang -= 1;
+        if (chemin[rang].vue.choix === null && chemin[rang].vue.recherche.trim() === '') return revenirA(rang);
+      }
+      chemin.length = rang;
+      vue.choix = null;
+      vue.recherche = '';
+    }
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  // Une recherche qui commence est un pas : « précédent » la referme. Effacée à la main, elle n'en est plus un.
+  function suivreRecherche(avant, apres) {
+    var dessous = chemin[chemin.length - 1];
+    if (avant.trim() === '' && apres.trim() !== '') {
+      avancer();
+      chemin[chemin.length - 1].cherche = true;
+    } else if (avant.trim() !== '' && apres.trim() === '' && dessous && dessous.cherche && dessous.ecran === S.ecran) {
+      chemin.pop();
+      accorderBientot();
+    }
+  }
+
+  // « Précédent » : défait le dernier pas.
   function reculer() {
-    if (S.confirmation || S.calendrier || S.depot) {
+    if (fermeture) return;
+    if (questionPosee()) {
       S.confirmation = S.calendrier = S.depot = S.lotPret = null;
       render();
-    } else if (S.feuille) {
-      poserFeuille(S.feuille.retour || null);
-    } else if (S.ecran === 'note') {
+    } else if (S.ecran === 'note' && !S.feuille) {
       if (S.genre === 'note') fermerNote();
       else fermerFiche();
-    } else if (S.ecran === 'liaison') {
-      poserDessus('echanges');
-    } else if (S.ecran === 'echanges') {
-      refermer();
-    } else if (listeOuverte()) {
-      var vue = S.vues[S.ecran];
-      // Une recherche par-dessus la liste se referme d'abord.
-      if (vue.recherche.trim()) vue.recherche = '';
-      else vue.choix = null;
-      render();
-      window.scrollTo(0, vue.choix === null ? vue.hautSommaire : 0);
-      accorderHistorique();
+    } else if (chemin.length > 0) {
+      revenirA(chemin.length - 1);
     }
   }
 
@@ -2751,10 +2994,9 @@
   var ecritures = 0;
 
   // `neuf` : il vient de naître d'une note. Sans `note`, une page blanche, neuve elle aussi. `sorte` : ce que
-  // c'est, quand l'écran ne le dit pas (« Aujourd'hui » mélange tout).
-  function ouvrirNote(note, neuf, sorte) {
+  // c'est, quand l'écran ne le dit pas (« Aujourd'hui » mélange tout). `touche` : la carte qu'on vient de toucher.
+  function ouvrirNote(note, neuf, sorte, touche) {
     if (!estDessus()) S.sorte = sorte || (S.vues[S.ecran] && S.ecran !== 'jour' ? S.ecran : 'notes');
-    if (S.vues[S.ecran]) S.vues[S.ecran].defilement = window.scrollY;
     var vue = S.vues[S.sorte];
     // Au retour, elle doit se voir : pas sous « Archivées ».
     if (!note) vue.rangees = false;
@@ -2790,8 +3032,17 @@
     if (Core.noteTypee(note) && note.etat === 'active') {
       ouvrirFiche(note.genre, Core.ficheDepuisCharge(note.genre, note.charge));
     } else {
-      poserDessus('note');
+      poserDessus('note', touche);
+      // Refermée, une page blanche devenue une note se montre.
+      if (!note) Object.assign(chemin[sousLaNote()], { marque: S.edition, centre: true });
     }
+  }
+
+  // L'endroit où une note se referme.
+  function sousLaNote() {
+    var rang = chemin.length - 1;
+    while (rang > 0 && chemin[rang].ecran === 'note') rang -= 1;
+    return rang;
   }
 
   function reglagesNeufs(colonne) {
@@ -3007,18 +3258,16 @@
   function fermerNote() {
     arreterDictee();
     lireSaisie();
+    fermeture = true;
     var fin = Core.noteVide(S.texte)
       // Une création peut être encore en route : on l'attend pour savoir s'il y a une note.
       ? fileNote.then(function () { return changerEtat('corbeille', VIDEES[S.sorte]); })
       : garderNote().then(function (garde) {
         if (!garde) throw new Error('ton texte est toujours là, copie-le avant de fermer.');
-        var neuf = titree() && S.neuf ? noteDe(S.edition) : null;
-        if (neuf) situerNeuf(neuf);
-        quitterNote();
-        if (neuf) montrerNeuf(neuf.uuid);
+        quitterNote(titree() && S.neuf ? noteDe(S.edition) : null);
       });
     fin.catch(function (e) {
-      empiler();
+      retours = 0;
       S.confirmation = {
         titre: 'Pas enregistré',
         texte: String((e && e.message) || e),
@@ -3026,55 +3275,48 @@
         action: quitterNote,
       };
       render();
+    }).then(function () {
+      fermeture = false;
+      suivreRetours();
     });
   }
 
-  // Une idée ou un ticket neuf se montre une fois fermé : dans la liste d'où il vient si elle le contient,
-  // sinon dans tout son projet, colonnes dépliées.
-  function situerNeuf(n) {
+  // Une idée ou un ticket neuf se montre une fois fermé : dans la ligne d'où il vient si elle le contient, sinon
+  // dans sa famille, toutes ses catégories dépliées. « Précédent » mène ensuite au sommaire, sur cette ligne.
+  function montrerNeuf(n) {
     var sorte = S.sorte;
-    var vue = S.vues[sorte];
-    if (!projetMontre(sorte)) return;
-    function contient(choix) {
-      var cle = projetMontre(sorte).cle;
-      return (sorte === 'tickets' ? Core.groupesBacklog(visibles(S.tickets), S.colonnes, cle, choix)
-        : Core.groupesIdees(ideesMontrees(), rangsIdees(), cle, choix)).some(function (g) {
-        return g.tickets.some(function (x) { return x.uuid === n.uuid; });
-      });
+    var rang = sousLaNote();
+    var dessous = chemin[rang];
+    var cible = projetConnu(n.cible) || sorte === 'tickets' ? n.cible : SANS_PROJET.cle;
+    var choix = dessous.ecran === sorte && dessous.vue.recherche.trim() === '' && projetMontre(sorte).cle === cible ? dessous.vue.choix : null;
+    if (choix !== null && choix !== 'tout' && contient(sorte, cible, choix, n.uuid)) {
+      Object.assign(dessous, { marque: n.uuid, centre: true });
+      return revenirA(rang);
     }
-    if (vue.recherche.trim() === '' && vue.choix !== null && contient(vue.choix)) return;
-    if (vue.choix === null) vue.hautSommaire = vue.recherche.trim() ? 0 : vue.defilement;
-    vue.recherche = '';
-    if (n.cible !== projetMontre(sorte).cle) {
-      choisirProjet(sorte, n.cible);
-      vue.hautSommaire = 0;
-    }
-    vue.choix = sorte === 'tickets' && contient('fait') ? 'fait' : 'tout';
+    var c = sorte === 'tickets' ? Core.colonneDe(n, Core.indexColonnes(S.colonnes)) : categorieDe(n);
+    // Terminé, dans « Fait » ; un rendez-vous n'a pas de colonne.
+    var ligne = c && !c.terminale ? (c.famille && ligneDeFamille(sorte, cible, c.famille)) || 'c:' + c.uuid
+      : ['fait', 'dates'].filter(function (cle) { return sorte === 'tickets' && contient(sorte, cible, cle, n.uuid); })[0] || 'tout';
+    rang += 1;
+    while (rang > 0 && chemin[rang - 1].ecran === sorte) rang -= 1;
+    chemin.length = rang;
+    var reste = sorte === 'tickets' ? { backlogProjet: cible } : {};
+    var projet = sorte === 'tickets' ? {} : { projet: cible };
+    chemin.push(endroitNeuf(sorte, Object.assign(vueVierge(), projet), { reste: reste, marque: ligne, centre: true }));
+    poser(endroitNeuf(sorte, Object.assign(vueVierge(), projet, { choix: ligne }), { reste: reste, marque: n.uuid, centre: true }));
   }
 
-  // Au milieu de l'écran, entouré quelques secondes.
-  var minuteurNeuf = null;
-  function montrerNeuf(uuid) {
-    S.montreNeuf = uuid;
-    repeindreListe();
-    var carte = racine().querySelector('.carte-tache-neuve');
-    if (carte) carte.scrollIntoView({ block: 'center' });
-    clearTimeout(minuteurNeuf);
-    minuteurNeuf = setTimeout(function () {
-      S.montreNeuf = null;
-      var encore = racine().querySelector('.carte-tache-neuve');
-      if (encore) encore.classList.remove('carte-tache-neuve');
-    }, 4000);
-  }
-
-  // Referme la note ou la fiche, et l'envoie.
-  function quitterNote() {
+  // Referme la note ou la fiche, et l'envoie. `neuf` : l'idée ou le ticket qu'on vient d'y créer.
+  function quitterNote(neuf) {
+    // Déjà refermée : deux gestes à la suite, ou le PC qui vient de la retirer.
+    if (S.ecran !== 'note') return;
     if (minuteurEnvoi) clearTimeout(minuteurEnvoi);
     S.edition = null;
     S.genre = 'note';
     S.fiche = Core.ficheVierge();
     enregistrerBrouillon();
-    refermer();
+    if (neuf) montrerNeuf(neuf);
+    else revenirA(sousLaNote());
     mettreAJourNotificationEnvoi();
     echanger();
   }
@@ -3127,11 +3369,8 @@
     }).catch(signalerSouci).then(function () { conversion = false; });
   }
 
-  // Au retour, c'est sa liste qui se montre.
   function ouvrirDans(sorte, objet, neuf) {
     S.sorte = sorte;
-    S.dessous = sorte;
-    choisirProjet(sorte, objet.cible);
     ouvrirNote(objet, neuf);
   }
 
@@ -3146,7 +3385,6 @@
       retenir(objet, sorte);
       if (S.ecran === 'note' && S.edition === neuve) {
         S.sorte = 'notes';
-        S.dessous = 'notes';
         ouvrirNote(noteDe(depart));
       } else {
         repeindreListe();
@@ -3162,19 +3400,31 @@
   // remplace, et chacun le suit (`Core.categorieDe`, `Core.colonneDe`). Seuls ceux qu'on envoie à la
   // corbeille changent d'état.
 
-  // `null` referme tout. L'entrée d'historique est celle des écrans posés par-dessus.
-  function poserFeuille(feuille) {
-    // Fermés de n'importe quelle façon, les liens se gardent.
-    if (S.feuille && S.feuille.quoi === 'liens') rangerLiens();
+  function ouvrirFeuille(feuille, touche) {
+    avancer(touche);
     S.feuille = feuille;
     render();
+    // Une qui existe se lit d'abord : le clavier couvrirait la moitié de sa fenêtre.
     var champ = document.getElementById('categorie-nom');
-    if (champ && !(feuille && (feuille.uuid || feuille.ancienne))) champ.focus();
-    accorderHistorique();
+    if (champ && !feuille.uuid && !feuille.ancienne) champ.focus();
+  }
+
+  // Toutes d'un coup, l'une sur l'autre comprises. `ligne` : celle du sommaire qui vient de changer.
+  function fermerFeuilles(ligne) {
+    if (!S.feuille) return montrerLigne(ligne);
+    var rang = chemin.length - 1;
+    while (rang > 0 && chemin[rang].feuille) rang -= 1;
+    if (ligne) Object.assign(chemin[rang], { marque: ligne, voir: true });
+    revenirA(rang);
+  }
+
+  function montrerLigne(ligne) {
+    entourer(ligne || null, 2000);
+    render();
   }
 
   // `pourOuvert` : l'idée ou le ticket ouvert la prend aussitôt.
-  function nouvelleCategorie(sorte, cible, pourOuvert) {
+  function nouvelleCategorie(sorte, cible, pourOuvert, touche) {
     var r = RANGS[sorte];
     if (rangsDuProjet(sorte, cible).length >= r.max) {
       signalerErreur('Un projet a ' + r.max + ' ' + r.nom + 's au plus.');
@@ -3182,23 +3432,29 @@
       return;
     }
     var voisine = !pourOuvert ? null : sorte === 'colonnes' ? colonneOuverte() : categorieNommee(sorte, S.categorie);
-    poserFeuille({
+    ouvrirFeuille({
       quoi: 'saisie', sorte: sorte, cible: cible, nom: '', couleur: 'sauge', famille: (voisine && voisine.famille) || '',
-      pourOuvert: pourOuvert, retour: S.feuille,
-    });
+      pourOuvert: pourOuvert,
+    }, touche);
   }
 
-  function nouvelleFamille(sorte, cible) {
-    poserFeuille({ quoi: 'famille-neuve', sorte: sorte, cible: cible, nom: '', cochees: [], neuve: '', retour: S.feuille });
-  }
-
-  function modifierCategorie(sorte, uuid) {
-    var c = categorieNommee(sorte, uuid);
-    if (!c) return signalerErreur('Cette ' + RANGS[sorte].nom + ' n\'est plus là.');
-    poserFeuille({
-      quoi: 'saisie', sorte: sorte, cible: c.cible, uuid: uuid, nom: c.libelle, couleur: c.couleur, famille: c.famille || '',
-      retour: S.feuille,
-    });
+  // Le « ⋯ » d'une ligne du sommaire.
+  function modifierLigne(cle, touche) {
+    var la = rangementMontre();
+    var nom = cle.slice(2);
+    if (cle.charAt(0) === 'f') {
+      ouvrirFeuille({
+        quoi: 'famille', sorte: la.sorte, cible: la.cible, ancienne: nom, nom: nom, neuve: '',
+        cochees: rangsDeFamille(la.sorte, la.cible, nom).map(function (c) { return c.uuid; }),
+      }, touche);
+      return;
+    }
+    var c = categorieNommee(la.sorte, nom);
+    if (!c) return signalerErreur('Cette ' + RANGS[la.sorte].nom + ' n\'est plus là.');
+    ouvrirFeuille({
+      quoi: 'saisie', sorte: la.sorte, cible: c.cible, uuid: c.uuid, nom: c.libelle, couleur: c.couleur, famille: c.famille || '',
+      confondue: !!c.famille && Core.confondue(rangsDeFamille(la.sorte, la.cible, c.famille), c.famille) ? c.famille : null,
+    }, touche);
   }
 
   function ecrireCategorie(sorte, uuid, champs, naissance) {
@@ -3209,11 +3465,10 @@
     });
   }
 
-  // La même, ou celle qu'on vient de créer : dans ce qui est ouvert, ou choisie dans la liste.
+  // Une qui existe, ou celle qu'on vient de créer : l'idée ou le ticket ouvert la prend, ou sa ligne se montre.
   function prendreCategorie(c, f) {
     if (f.pourOuvert) (f.sorte === 'colonnes' ? changerColonne : changerCategorie)(c);
-    poserFeuille(f.retour || null);
-    if (!f.pourOuvert && !f.retour) ouvrirListe('c:' + c.uuid);
+    fermerFeuilles('c:' + c.uuid);
     echanger();
   }
 
@@ -3222,22 +3477,21 @@
     var f = S.feuille;
     var saisie = etatSaisie(f);
     if (!saisie.possible || categorieEnCours) return;
-    if (f.quoi === 'famille') return renommerFamille(f, saisie.nom);
-    if (f.quoi === 'famille-neuve') return creerFamille(f, saisie);
+    if (f.quoi === 'famille') return enregistrerFamille(f, saisie);
     if (saisie.existante) return prendreCategorie(saisie.existante, f);
     var avant = f.uuid ? categorieNommee(f.sorte, f.uuid) : null;
     if (f.uuid && !avant) return categorieDisparue(f.sorte);
-    var champs = { libelle: saisie.nom, couleur: f.couleur, famille: familleVoulue(f.sorte, f.cible, f.famille).nom };
+    var champs = { libelle: saisie.nom, couleur: f.couleur, famille: saisie.famille };
     // ⚠️ Pas encore connue ici et pas choisie : ne rien en dire, un `null` effacerait celle du PC.
     if (avant && avant.famille === undefined && champs.famille === null) delete champs.famille;
-    if (avant && Object.keys(champs).every(function (cle) { return avant[cle] === champs[cle]; })) return poserFeuille(f.retour);
+    if (avant && Object.keys(champs).every(function (cle) { return avant[cle] === champs[cle]; })) return fermerFeuilles();
     categorieEnCours = true;
     Store.demanderPersistance();
     ecrireCategorie(f.sorte, f.uuid || Core.uuid(), champs,
       f.uuid ? null : { cible: f.cible, cree_le: new Date().toISOString() })
       .then(function (c) {
         if (!f.uuid) return prendreCategorie(c, f);
-        poserFeuille(f.retour);
+        fermerFeuilles('c:' + c.uuid);
         echanger();
       })
       .catch(signalerSouci)
@@ -3246,7 +3500,7 @@
 
   // Le PC l'a supprimée pendant que sa fenêtre était ouverte ici.
   function categorieDisparue(sorte) {
-    poserFeuille(null);
+    fermerFeuilles();
     signalerErreur('Cette ' + RANGS[sorte].nom + ' n\'est plus là : elle a été supprimée sur le PC.');
   }
 
@@ -3267,12 +3521,12 @@
     ecrireCategorie(sorte, c.uuid, { etat: 'supprimee', vers: recoit.uuid })
       .then(function () { return changerEtats(r.contenu, jetees, 'active', 'corbeille'); })
       .then(function () {
-        poserFeuille(null);
+        fermerFeuilles();
         signaler(majuscule(r.nom) + ' « ' + c.libelle + ' » supprimée.' + suite, '', function () {
           ecrireCategorie(sorte, c.uuid, { etat: 'active', vers: null })
             .then(function () { return changerEtats(r.contenu, jetees, 'corbeille', 'active'); })
             .then(function () {
-              render();
+              montrerLigne('c:' + c.uuid);
               echanger();
             }).catch(signalerSouci);
         });
@@ -3294,8 +3548,8 @@
   }
 
   // Une famille n'est qu'un nom porté par ses colonnes ou ses catégories : la changer les réécrit toutes.
-  function rangsDeFamille(f) {
-    return rangsDuProjet(f.sorte, f.cible).filter(function (c) { return ordinaire(c) && (c.famille || null) === f.ancienne; });
+  function rangsDeFamille(sorte, cible, nom) {
+    return rangsDuProjet(sorte, cible).filter(function (c) { return ordinaire(c) && (c.famille || null) === nom; });
   }
 
   function ecrireFamille(sorte, rangs, nom) {
@@ -3306,33 +3560,21 @@
     }, Promise.resolve());
   }
 
-  function creerFamille(f, saisie) {
+  function enregistrerFamille(f, saisie) {
+    var arrivent = saisie.cochees.filter(function (c) { return c.famille !== saisie.nom; });
+    if (arrivent.length + saisie.sorties.length === 0 && !saisie.neuve) return fermerFeuilles();
     categorieEnCours = true;
     Store.demanderPersistance();
-    ecrireFamille(f.sorte, saisie.cochees.filter(function (c) { return c.famille !== saisie.nom; }), saisie.nom)
+    // Ce qui en sort d'abord : deux du même nom ne s'y croisent pas.
+    ecrireFamille(f.sorte, saisie.sorties, null)
+      .then(function () { return ecrireFamille(f.sorte, arrivent, saisie.nom); })
       .then(function () {
-        return saisie.neuve === '' ? null : ecrireCategorie(f.sorte, Core.uuid(),
+        return !saisie.neuve ? null : ecrireCategorie(f.sorte, Core.uuid(),
           { libelle: saisie.neuve, couleur: 'sauge', famille: saisie.nom }, { cible: f.cible, cree_le: new Date().toISOString() });
       })
       .then(function () {
-        poserFeuille(f.retour || null);
-        signaler('Famille « ' + saisie.nom + ' » ' + (saisie.connue ? 'complétée.' : 'créée.'));
-        // Le sommaire peut être plus haut que l'écran.
-        [].forEach.call(racine().querySelectorAll('.sommaire-famille'), function (ligne) {
-          if (ligne.dataset.cle === 'f:' + saisie.nom) ligne.scrollIntoView({ block: 'center' });
-        });
-        echanger();
-      })
-      .catch(signalerSouci)
-      .then(function () { categorieEnCours = false; });
-  }
-
-  function renommerFamille(f, nom) {
-    if (nom === f.ancienne) return poserFeuille(f.retour);
-    categorieEnCours = true;
-    ecrireFamille(f.sorte, rangsDeFamille(f), nom)
-      .then(function () {
-        poserFeuille(f.retour);
+        fermerFeuilles(ligneDeFamille(RANGS[f.sorte].contenu, f.cible, saisie.nom));
+        if (!f.ancienne) signaler('Famille « ' + saisie.nom + ' » ' + (saisie.connue ? 'complétée.' : 'créée.'));
         echanger();
       })
       .catch(signalerSouci)
@@ -3343,14 +3585,14 @@
   function supprimerFamille() {
     var f = S.feuille;
     if (categorieEnCours) return;
-    var siennes = rangsDeFamille(f);
+    var siennes = rangsDeFamille(f.sorte, f.cible, f.ancienne);
     categorieEnCours = true;
     ecrireFamille(f.sorte, siennes, null)
       .then(function () {
-        poserFeuille(f.retour);
+        fermerFeuilles(siennes[0] && 'c:' + siennes[0].uuid);
         signaler('Famille « ' + f.ancienne + ' » supprimée. Ses ' + RANGS[f.sorte].nom + 's restent.', '', function () {
           ecrireFamille(f.sorte, siennes, f.ancienne).then(function () {
-            render();
+            montrerLigne(ligneDeFamille(RANGS[f.sorte].contenu, f.cible, f.ancienne));
             echanger();
           }).catch(signalerSouci);
         });
@@ -3362,13 +3604,11 @@
 
   // ---- Les tickets (24-12-2026) : terminer, ranger, dater, marquer, lier ----
 
-  function ouvrirListe(choix) {
-    var vue = S.vues[S.ecran];
-    vue.hautSommaire = window.scrollY;
-    vue.choix = choix;
+  function ouvrirListe(touche) {
+    avancer(touche);
+    S.vues[S.ecran].choix = touche.dataset.cle;
     render();
     window.scrollTo(0, 0);
-    accorderHistorique();
   }
 
   function choisirProjet(sorte, cle) {
@@ -3475,7 +3715,7 @@
     var r = S.reglages;
     var jour = (r.date_valeur || '').slice(0, 10);
     var base = Core.dateValide(jour) ? jour : Core.dateISO();
-    poserFeuille({
+    ouvrirFeuille({
       quoi: 'date', nature: r.date_nature || 'echeance', jour: jour,
       heure: r.date_nature === 'rdv' ? r.date_valeur.slice(11, 16) : '',
       annee: Number(base.slice(0, 4)), mois: Number(base.slice(5, 7)) - 1,
@@ -3484,7 +3724,7 @@
 
   function dater(jour, heure) {
     regler(Core.daterTicket(S.reglages, jour, heure, estFait()));
-    poserFeuille(null);
+    fermerFeuilles();
     if (heure) signaler('Rendez-vous posé. Pense à l\'ajouter aussi à ton agenda.');
   }
 
@@ -3528,7 +3768,6 @@
   }
 
   function demanderAbandon(action, texte) {
-    empiler();
     S.confirmation = { titre: 'Abandonner cette fiche ?', texte: texte, libelle: 'Abandonner', action: action };
     render();
   }
@@ -4352,7 +4591,7 @@
         S.liaison = liaison;
         S.codeSaisi = '';
         S.echange = {};
-        S.ecran = 'echanges';
+        quitterLiaison();
         Store.demanderPersistance();
         echangerMaintenant();
       })
@@ -4362,11 +4601,16 @@
       });
   }
 
+  // Faite ou oubliée : retour aux échanges, d'où l'on vient.
+  function quitterLiaison() {
+    if (S.ecran === 'liaison') revenirA(chemin.length - 1);
+  }
+
   function oublierLiaison() {
     Store.ecrireMeta('liaison', null)
       .then(function () {
         S.liaison = null;
-        S.ecran = 'echanges';
+        quitterLiaison();
         signaler('Liaison oubliée : les échanges se font à nouveau par fichier.');
       })
       .catch(function (e) { signalerErreur(String(e.message || e)); });
@@ -4488,6 +4732,7 @@
       // Ce que le fichier du PC montre désormais s'oublie ici.
       return r[5] === null ? reprendreCoursesAvant() : garderCourses().then(oublierPasses);
     }).then(function () {
+      if (S.saisieCourses && !cochesCourses().some(function (a) { return a.uuid === S.saisieCourses; })) oublierPrecision();
       render();
       // La notification « X à envoyer » suit l'état réel de la file (avenant A8).
       mettreAJourNotificationEnvoi();
@@ -4505,13 +4750,11 @@
 
     if (action === 'onglet') {
       // Un second appui sur « Backlog » ou « Idées » ramène au sommaire.
-      if (S.ecran === el.dataset.cible && listeOuverte()) S.vues[S.ecran].choix = null;
-      S.ecran = el.dataset.cible;
-      render();
-      window.scrollTo(0, 0);
-      accorderHistorique();
+      if (S.ecran === el.dataset.cible) auSommaire();
+      else allerOnglet(el.dataset.cible);
     } else if (action === 'retour') {
-      reculer();
+      if (listeOuverte()) auSommaire();
+      else reculer();
     } else if (action === 'annuler') {
       var inverse = S.annuler;
       effacerMessage();
@@ -4522,15 +4765,11 @@
     } else if (action === 'note-ouvrir') {
       var sorte = el.dataset.sorte || S.ecran;
       var ouverte = dansLaListe(sorte, el.dataset.uuid);
-      if (ouverte) ouvrirNote(ouverte, false, sorte);
+      if (ouverte) ouvrirNote(ouverte, false, sorte, el);
     } else if (action === 'chercher-partout') {
       // Les mots suivent ; l'onglet d'où l'on vient garde les siens.
-      S.vues.jour.recherche = S.vues[S.ecran].recherche;
-      S.vues.jour.trouve = null;
-      S.ecran = 'jour';
-      render();
-      window.scrollTo(0, 0);
-      accorderHistorique();
+      avancer();
+      poser(endroitNeuf('jour', Object.assign(vueVierge(), { recherche: S.vues[S.ecran].recherche })));
     } else if (action === 'jour-sorte') {
       S.vues.jour.trouve = el.dataset.cle || null;
       repeindreListe();
@@ -4556,13 +4795,13 @@
     } else if (action === 'notes-archives') {
       S.vues[S.ecran].rangees = el.dataset.cle === 'archivee';
       repeindreListe();
-    } else if (action === 'categories-ouvrir') {
-      poserFeuille(Object.assign({ quoi: 'liste' }, rangementMontre()));
     } else if (action === 'categorie-nouvelle') {
-      var chez = S.feuille || rangementMontre();
-      nouvelleCategorie(chez.sorte, chez.cible, false);
-    } else if (action === 'categorie-modifier') {
-      modifierCategorie(S.feuille.sorte, el.dataset.uuid);
+      var chez = rangementMontre();
+      nouvelleCategorie(chez.sorte, chez.cible, false, el);
+    } else if (action === 'ligne-modifier') {
+      modifierLigne(el.dataset.cle, el);
+    } else if (action === 'colonne-famille') {
+      choisirFamille(el.dataset.cle);
     } else if (action === 'categorie-couleur') {
       // Sans redessiner : le clavier resterait ouvert sur un champ qui n'existe plus.
       S.feuille.couleur = el.dataset.cle;
@@ -4576,9 +4815,8 @@
       var visee = categorieNommee(genre, S.feuille.uuid);
       var restantes = visee ? rangsDuProjet(genre, visee.cible).filter(function (c) { return c.uuid !== visee.uuid; }) : [];
       if (restantes.some(ordinaire) && activesDe(genre, visee).length > 0) {
-        poserFeuille({
+        ouvrirFeuille({
           quoi: 'suppression', sorte: genre, cible: visee.cible, uuid: visee.uuid, vers: RANGS[genre].autres(restantes).uuid,
-          retour: S.feuille.retour,
         });
       } else {
         supprimerCategorie(genre, visee);
@@ -4590,13 +4828,8 @@
       var f = S.feuille;
       if (f.vers !== null && !categorieNommee(f.sorte, f.vers)) return categorieDisparue(f.sorte);
       supprimerCategorie(f.sorte, categorieNommee(f.sorte, f.uuid), f.vers);
-    } else if (action === 'famille-modifier') {
-      poserFeuille({
-        quoi: 'famille', sorte: S.feuille.sorte, cible: S.feuille.cible, ancienne: el.dataset.cle, nom: el.dataset.cle, retour: S.feuille,
-      });
     } else if (action === 'famille-nouvelle') {
-      var la = S.feuille || rangementMontre();
-      nouvelleFamille(la.sorte, la.cible);
+      ouvrirFeuille(Object.assign({ quoi: 'famille', ancienne: null, nom: '', cochees: [], neuve: '' }, rangementMontre()), el);
     } else if (action === 'famille-case') {
       var cochee = S.feuille.cochees.indexOf(el.dataset.cle) !== -1;
       S.feuille.cochees = cochee ? S.feuille.cochees.filter(function (uuid) { return uuid !== el.dataset.cle; })
@@ -4610,7 +4843,7 @@
     } else if (action === 'backlog-projet') {
       choisirProjet(S.ecran, el.dataset.cle);
     } else if (action === 'backlog-choix') {
-      ouvrirListe(el.dataset.cle);
+      ouvrirListe(el);
     } else if (action === 'ticket-rond') {
       basculerRond(el.dataset.uuid);
     } else if (action === 'ticket-enregistrer') {
@@ -4634,13 +4867,13 @@
     } else if (action === 'ticket-liens') {
       lireSaisie();
       var liens = Core.liensPropres(S.reglages.liens);
-      poserFeuille({
+      ouvrirFeuille({
         quoi: 'liens', depart: JSON.stringify(liens), liens: liens.length > 0 ? liens : [{ libelle: '', url: '' }],
       });
     } else if (action === 'feuille-retour') {
-      poserFeuille(S.feuille.retour || null);
+      reculer();
     } else if (action === 'feuille-fermer') {
-      poserFeuille(null);
+      fermerFeuilles();
     } else if (action === 'echanges-ouvrir') {
       poserDessus('echanges');
     } else if (action === 'riche') {
@@ -4758,10 +4991,7 @@
 
     // ---- Courses ----
     } else if (action === 'courses-vue') {
-      S.vueCourses = el.dataset.cible;
-      S.saisieCourses = null;
-      render();
-      window.scrollTo(0, 0);
+      changerVueCourses(el.dataset.cible);
     } else if (action === 'courses-rapides') {
       S.rapidesCourses = !S.rapidesCourses;
       render();
@@ -4775,20 +5005,23 @@
     } else if (action === 'courses-cocher' || action === 'courses-pris') {
       var visee = articlesCourses().filter(function (a) { return a.uuid === el.dataset.cible; })[0];
       if (!visee) return;
+      // Décoché, il perd aussi sa précision.
+      if (action === 'courses-cocher' && visee.uuid === S.saisieCourses) oublierPrecision();
       changerCourses([visee.uuid], action === 'courses-pris' ? { pris: !visee.pris } : { coche: !visee.coche });
       render();
     } else if (action === 'courses-retirer') {
-      S.saisieCourses = null;
       changerCourses([el.dataset.cible], { coche: false });
-      render();
+      fermerPrecision();
     } else if (action === 'courses-preciser') {
-      S.saisieCourses = S.saisieCourses === el.dataset.cible ? null : el.dataset.cible;
+      if (S.saisieCourses === el.dataset.cible) return fermerPrecision();
+      // D'un article à l'autre, c'est la même fenêtre.
+      if (!S.saisieCourses) avancer();
+      S.saisieCourses = el.dataset.cible;
       render();
       var saisie = racine().querySelector('.course-saisie');
       if (saisie) saisie.scrollIntoView({ block: 'nearest' });
     } else if (action === 'courses-fermer-saisie') {
-      S.saisieCourses = null;
-      render();
+      fermerPrecision();
     } else if (action === 'courses-passer') {
       if (S.passesCourses[el.dataset.cible]) delete S.passesCourses[el.dataset.cible];
       else S.passesCourses[el.dataset.cible] = true;
@@ -4803,7 +5036,7 @@
           ' ta liste, ici et sur le PC, avec les quantités et les commentaires.',
         libelle: 'Tout décocher',
         action: function () {
-          S.saisieCourses = null;
+          oublierPrecision();
           changerCourses(cochesCourses().map(function (a) { return a.uuid; }), { coche: false });
           signaler(pluriel(combien, 'article') + (combien === 1 ? ' décoché.' : ' décochés.'));
           render();
@@ -4888,7 +5121,7 @@
     }
     var ecrit = partageDeLAdresse();
     return suivre(!ecrit ? [] : [{
-      partage: ecrit, jeter: function () { history.replaceState(null, '', location.pathname); },
+      partage: ecrit, jeter: function () { history.replaceState(history.state, '', location.pathname); },
     }]).then(function () {
       return global.caches ? caches.has(PARTAGES) : false;
     }).then(function (attente) {
@@ -5055,17 +5288,16 @@
       }
     });
     window.addEventListener('pagehide', mettreALAbri);
-    window.addEventListener('popstate', function () {
-      if (retourVoulu) {
-        retourVoulu = false;
-        if (estPose()) empiler();
-        return;
-      }
-      reculer();
-      if (estPose()) empiler();
+    history.scrollRestoration = 'manual';
+    window.addEventListener('popstate', surRetour);
+    ['click', 'keydown'].forEach(function (geste) {
+      document.addEventListener(geste, function () {
+        appui = true;
+        accorderBientot();
+      }, true);
     });
-    // Rechargée sur une note ouverte, l'appli repart de la liste : l'historique aussi.
-    if (history.state && history.state.dessus) history.replaceState(null, '');
+    // Rechargée plus loin dans son chemin, l'appli repart de son premier écran : l'historique aussi.
+    histo = plafond = rangHistorique();
     window.addEventListener('online', echanger);
     setInterval(function () {
       if (document.visibilityState === 'visible') echanger();
@@ -5096,12 +5328,6 @@
         if (colonne) changerColonne(colonne);
         render();
         if (!colonne) signalerErreur('Cette colonne n\'est plus là : elle a été supprimée sur le PC.');
-      } else if (quoi === 'colonne-famille') {
-        champ.blur();
-        S.feuille.familleNeuve = champ.value === '+';
-        S.feuille.famille = champ.value === '+' ? '' : champ.value;
-        render();
-        if (S.feuille.familleNeuve) document.getElementById('colonne-famille').focus();
       } else if (quoi === 'courses-enseigne') {
         champ.blur();
         changerCourses([champ.dataset.cible], { enseigne_id: champ.value === '' ? null : Number(champ.value) });
@@ -5115,6 +5341,7 @@
       effacerMessage();
       if (champ.id === 'notes-recherche') {
         var vue = S.vues[S.ecran];
+        suivreRecherche(vue.recherche, champ.value);
         if (vue.recherche.trim() === '') vue.projetCherche = vue.trouve = null;
         vue.recherche = champ.value;
         repeindreListe();
@@ -5162,6 +5389,7 @@
       // que la liste, et seulement quand la frappe s'arrête.
       var actionChamp = champ.dataset && champ.dataset.action;
       if (actionChamp === 'courses-recherche') {
+        suivreRecherche(S.rechercheCourses, champ.value);
         S.rechercheCourses = champ.value;
         if (S.minuteurRecherche) clearTimeout(S.minuteurRecherche);
         S.minuteurRecherche = setTimeout(function () {
@@ -5282,6 +5510,6 @@
       .catch(function () {});
   }
 
-  global.CockpitNotes = { demarrer: demarrer, _etat: S };
+  global.CockpitNotes = { demarrer: demarrer, _etat: S, _pas: function () { return chemin.length + (questionPosee() ? 1 : 0); } };
   document.addEventListener('DOMContentLoaded', demarrer);
 })(window);

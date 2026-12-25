@@ -856,11 +856,26 @@ code {
   overflow: hidden;
 }
 
+/* Une ligne, et son « ⋯ » à droite quand elle se range. */
+.sommaire-rang {
+  display: flex;
+  border-top: 1px solid rgba(38, 40, 42, 0.07);
+}
+
+.sommaire-rang:first-child {
+  border-top: none;
+}
+
+.rang-famille {
+  padding-top: 8px;
+}
+
 .sommaire-ligne {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 50px;
   font: inherit;
   font-size: 17px;
@@ -868,13 +883,30 @@ code {
   color: var(--encre);
   background: none;
   border: none;
-  border-top: 1px solid rgba(38, 40, 42, 0.07);
   padding: 8px 16px;
   cursor: pointer;
 }
 
-.sommaire-ligne:first-child {
-  border-top: none;
+/* Les nombres restent alignés, « ⋯ » ou non. */
+.sommaire-range .sommaire-ligne {
+  padding-right: 4px;
+}
+
+.sommaire-range .sommaire-ligne:last-child {
+  padding-right: 52px;
+}
+
+.ligne-plus {
+  flex: none;
+  width: 48px;
+  min-height: 48px;
+  font: inherit;
+  font-size: 21px;
+  color: rgba(38, 40, 42, 0.5);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
 }
 
 .sommaire-nom {
@@ -892,7 +924,6 @@ code {
 }
 
 .sommaire-famille {
-  margin-top: 8px;
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 1.2px;
@@ -1000,10 +1031,16 @@ code {
   border-left: 5px solid #9e2f2a;
 }
 
-/* Le ticket qu'on vient de créer, retrouvé dans sa liste. */
+/* D'où l'on revient, ou ce qu'on vient de créer : entouré un instant. */
 .carte-tache-neuve {
   border-color: var(--sauge);
   box-shadow: 0 0 0 3px var(--sauge);
+}
+
+/* Le sommaire coupe ce qui dépasse : le trait se pose dedans. */
+.sommaire-rang.carte-tache-neuve {
+  border-radius: 13px;
+  box-shadow: inset 0 0 0 3px var(--sauge);
 }
 
 /* Toute la bande de gauche se touche, le rond n'en est que le dessin. */
@@ -1289,35 +1326,37 @@ h2.titre-idee {
   margin-top: 10px;
 }
 
-.ligne-famille {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 44px;
-  margin: 8px 0 0;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 1.2px;
-  text-align: left;
-  text-transform: uppercase;
-  color: rgba(38, 40, 42, 0.62);
-  background: none;
-  border: none;
-  padding: 10px 2px 0;
+/* La famille d'une catégorie : toutes sous les yeux, un appui suffit. Le nom d'une neuve n'apparaît qu'ensuite. */
+.champ-famille[hidden] {
+  display: none;
 }
 
-.ligne-famille-geste {
-  flex: none;
-  font-size: 15px;
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--ardoise);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.pastilles-famille {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pastille-famille {
+  min-height: 44px;
+  max-width: 100%;
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--encre);
+  background: var(--papier);
+  border: 1px solid var(--trait);
+  border-radius: 22px;
+  padding: 6px 15px;
+  cursor: pointer;
+}
+
+.pastille-famille[aria-checked="true"] {
+  font-weight: 700;
+  background: color-mix(in srgb, var(--sauge) 26%, #ffffff);
+  border-color: var(--sauge);
+  box-shadow: 0 0 0 1px var(--sauge);
 }
 
 /* ---- Le texte riche, rendu ---- */
@@ -1531,36 +1570,6 @@ h2.titre-idee {
 /* Une saisie se pose en haut : le clavier couvre le bas de l'écran. */
 .calque-haut {
   align-items: flex-start;
-}
-
-.ligne-categorie {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  margin-bottom: 8px;
-  font: inherit;
-  text-align: left;
-  color: var(--encre);
-  background: var(--papier);
-  border: 1px solid var(--trait);
-  border-left: 6px solid var(--teinte);
-  border-radius: 6px;
-  padding: 8px 14px 8px 12px;
-  cursor: pointer;
-}
-
-.ligne-categorie-nom {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.ligne-categorie-compte {
-  font-size: 14px;
-  color: rgba(38, 40, 42, 0.6);
 }
 
 .categorie-mot {
