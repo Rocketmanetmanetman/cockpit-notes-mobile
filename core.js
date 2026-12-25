@@ -1036,16 +1036,6 @@
     return { ok: true, url: lu.url, cle: lu.cle };
   }
 
-  // La liste faite sur le téléphone cède-t-elle la place à celle du fichier reçu ?
-  // ⚠️ Quand on sait quel envoi l'a portée, il faut que le PC l'ait LU : le fichier du PC
-  // peut être plus récent sans la connaître (un article corrigé là-bas pendant que l'envoi
-  // voyage), et la liste disparaîtrait des mains en plein magasin.
-  function listeTelRemplacee(listeTel, genereLe, lotsRecus) {
-    if (!listeTel) return false;
-    if (listeTel.lot) return (lotsRecus || []).indexOf(listeTel.lot) !== -1;
-    return String(genereLe || '') >= String(listeTel.genere_le || '');
-  }
-
   // ---- Notes typées : la fiche (SPEC notes typées §4.2-§4.3) ----
   //
   // La « fiche » est l'état du formulaire Ticket ou Idée sur le téléphone. Sa validation
@@ -1890,38 +1880,25 @@
   }
 
   // ============================================================================
-  // COURSES (SPEC du 18-08-2026) — logique pure du 5ᵉ onglet.
+  // COURSES — logique pure de l'onglet (SPEC_courses_vivantes du 25-12-2026).
   //
-  // Le téléphone est **bête et hors ligne** : il lit `courses.json`, coche au pouce, et
-  // fabrique deux fichiers que Julien dépose lui-même dans le dossier Drive. Il n'écrit
-  // jamais rien directement dans le Cockpit, et n'appelle personne.
+  // Le téléphone garde le fichier du PC tel quel, et à côté les gestes faits ici, chacun avec son heure :
+  // « je le veux » (`coche_le`, avec quantité, commentaire et magasin) et « je l'ai » (`pris_le`). Article
+  // par article, le geste le plus récent gagne, ici comme au PC. Un geste part jusqu'à ce que le fichier du
+  // PC le montre, ou en montre un plus récent.
   //
-  // ⚠️ Les trois formats ci-dessous sont le **miroir exact** de `courses/contrats.rs`. Le
-  // Rust reste l'autorité : il refuse une version qu'il ne connaît pas, et ignore un champ
-  // qu'il ne comprend pas. Ce fichier tient la même règle dans l'autre sens.
+  // ⚠️ Décocher est un geste daté, jamais une absence. Les formats sont le miroir de `courses/contrats.rs`,
+  // et la fusion celui de `courses/vivantes.rs`.
   // ============================================================================
 
   var FORMAT_COURSES = 'cockpit-courses';
-  // ⚠️ **Les courses ont leur propre version de contrat, et elle vaut 3.** Celle des notes
-  // reste 1 : les deux familles de fichiers évoluent séparément, et les confondre ferait
-  // refuser un lot de notes parfaitement valide.
-  //
-  // Le 2 venait de la migration 30 — la forme de `prix` avait changé. Le **3** vient de la
-  // migration 31 (08-09-2026) : le champ `volet` d'un article ne se DÉDUIT plus de son
-  // enseigne, il lui appartient. Un téléphone resté en version 2 le recalculerait depuis
-  // l'enseigne et rangerait un article Biocoop passé au click & collect dans le mauvais
-  // volet, **sans rien signaler**. Un vieux téléphone doit dire « mets à jour
-  // l'application », jamais mentir en silence.
+  // ⚠️ Les courses ont leur propre version de contrat : celle des notes reste 1. Le fichier du PC est en 3 ;
+  // les envois du téléphone sont en 4 depuis qu'ils portent des gestes datés.
   var VERSION_COURSES = 3;
+  var VERSION_ETATS = 4;
   var FORMAT_COCHES = 'cockpit-courses-coches';
-  var FORMAT_EPHEMERE = 'cockpit-courses-ephemere';
 
-  // ⚠️ **Le volet a DESCENDU DEUX FOIS, et il ne se calcule plus jamais ici.** C'était
-  // `{ super_u, picard, en_ligne }` écrit ici ET dans le Rust ; la migration 30 l'a posé sur
-  // la ligne de l'enseigne ; la migration 31 (08-09-2026) l'a posé sur l'ARTICLE, parce
-  // qu'une enseigne ne se fréquente pas d'une seule façon — Biocoop fait du click & collect.
-  // Le téléphone lit donc les deux dans `courses.json`, comme le reste.
-  var LIBELLE_SANS_ENSEIGNE = 'Sans enseigne';
+  var LIBELLE_SANS_ENSEIGNE = 'Sans magasin';
 
   function enseignePar(enseignes, id) {
     if (id === null || id === undefined) return null;
@@ -1929,51 +1906,34 @@
     return trouvee || null;
   }
 
-  /** Le volet **par défaut** d'une enseigne : celui d'un article neuf, et celui qu'on
-   * retient quand une coche détourne un article vers un autre lieu. */
+  function libelleEnseigne(enseignes, id) {
+    var e = enseignePar(enseignes, id);
+    return e ? e.libelle : LIBELLE_SANS_ENSEIGNE;
+  }
+
+  /** Le volet **par défaut** d'un magasin. */
   function voletDe(enseignes, id) {
     var e = enseignePar(enseignes, id);
     return e && e.volet === 'drive_en_ligne' ? 'drive_en_ligne' : 'sur_place';
   }
 
-  /**
-   * Le volet où cet article partira — **trois règles, et leur ORDRE est le contrat**
-   * (08-09-2026).
-   *
-   * 1. **Un lieu choisi pour cette course décide seul.** « Je vais le prendre au marché
-   *    cette fois » est la parole la plus récente sur cet achat-là ; le volet de l'article
-   *    décrit son lieu HABITUEL, qui ne s'applique plus.
-   * 2. **Une rupture constatée déporte sur place.** L'article n'est pas là où on le prend
-   *    d'habitude : il faudra aller le chercher.
-   * 3. **Sinon, le volet de l'article**, et rien d'autre.
-   *
-   * ⚠️ **Jumeau exact de `volet_de_la_ligne` (`courses/fichiers.rs`) et de `voletDeLaLigne`
-   * (`courses/api.ts`).** Les trois doivent répondre pareil : l'un promet à l'écran ce que
-   * l'autre écrit dans le fichier, et le PC relit ce que le téléphone a écrit.
-   */
-  function voletCourse(article, enseignes, coches) {
-    var locale = (coches || {})[article.uuid];
-    var choisie =
-      locale && locale.enseigne_id !== undefined && locale.enseigne_id !== null
-        ? locale.enseigne_id
-        : article.coche_enseigne_id;
-    if (choisie !== undefined && choisie !== null) return voletDe(enseignes, choisie);
-    if (String(article.indisponible_le || '').trim() !== '') return 'sur_place';
-    return article.volet === 'drive_en_ligne' ? 'drive_en_ligne' : 'sur_place';
+  function choisiAilleurs(article) {
+    return article.coche_enseigne_id !== undefined && article.coche_enseigne_id !== null;
   }
 
   /**
-   * Vrai quand l'article part « sur place » **à cause d'une rupture**, et non parce que
-   * c'est son volet. Un déport se lève, un volet se décide : la liste doit les distinguer.
+   * Où cet article s'achète : **trois règles, et leur ORDRE est le contrat** (08-09-2026).
+   * 1. Un magasin choisi pour cette course décide seul.
+   * 2. Une rupture constatée envoie sur place : il n'est pas là où on le prend d'habitude.
+   * 3. Sinon, le volet de l'article.
+   *
+   * ⚠️ **Jumeau exact de `volet_de_la_ligne` (`courses/fichiers.rs`) et de `voletDeLaLigne`
+   * (`courses/api.ts`).**
    */
-  function estDeporte(article, coches) {
-    var locale = (coches || {})[article.uuid];
-    var choisie =
-      locale && locale.enseigne_id !== undefined && locale.enseigne_id !== null
-        ? locale.enseigne_id
-        : article.coche_enseigne_id;
-    if (choisie !== undefined && choisie !== null) return false;
-    return String(article.indisponible_le || '').trim() !== '';
+  function voletCourse(article, enseignes) {
+    if (choisiAilleurs(article)) return voletDe(enseignes, article.coche_enseigne_id);
+    if (String(article.indisponible_le || '').trim() !== '') return 'sur_place';
+    return article.volet === 'drive_en_ligne' ? 'drive_en_ligne' : 'sur_place';
   }
 
   /** `2026-09-08` → `08/09/2026`. Une entrée qui n'est pas une date ressort telle quelle. */
@@ -1983,25 +1943,7 @@
     return jour.slice(8, 10) + '/' + jour.slice(5, 7) + '/' + jour.slice(0, 4);
   }
 
-  function libelleEnseigne(enseignes, id) {
-    var e = enseignePar(enseignes, id);
-    return e ? e.libelle : LIBELLE_SANS_ENSEIGNE;
-  }
-
-  // L'enseigne qui compte pour CETTE course : celle de la coche si Julien en a choisi une,
-  // celle de l'article sinon. Miroir exact du PC et du Rust.
-  function enseigneRetenue(article, coches) {
-    var locale = (coches || {})[article.uuid];
-    if (locale && locale.enseigne_id !== undefined && locale.enseigne_id !== null) {
-      return locale.enseigne_id;
-    }
-    if (article.coche_enseigne_id !== null && article.coche_enseigne_id !== undefined) {
-      return article.coche_enseigne_id;
-    }
-    return article.enseigne_id === undefined ? null : article.enseigne_id;
-  }
-
-  // ---- Lecture de `courses.json` (§8.1) ----
+  // ---- Lecture du fichier du PC (§8.1) ----
   //
   // Même doctrine que `parseReferentiel` : format inconnu et version inconnue sont refusés
   // par une phrase que Julien peut lire, jamais par une demi-lecture.
@@ -2031,26 +1973,177 @@
     return {
       ok: true,
       genere_le: brut.genere_le || '',
+      // Ce PC sait lire des gestes datés. Sinon ils attendent ici : un Cockpit d'avant refuserait l'envoi.
+      vivantes: brut.coches_vivantes === true,
       themes: Array.isArray(brut.themes) ? brut.themes : [],
       articles: Array.isArray(brut.articles) ? brut.articles : [],
-      // Les trois référentiels éditables. Sans eux le téléphone ne saurait ni nommer une
-      // enseigne, ni proposer d'en changer à la coche.
       enseignes: Array.isArray(refs.enseignes) ? refs.enseignes : [],
       familles: Array.isArray(refs.familles) ? refs.familles : [],
       achats: Array.isArray(refs.achats) ? refs.achats : [],
-      // Champ additif : un instantané plus ancien n'en a pas, et l'écran le dit.
       ephemere: brut.ephemere && typeof brut.ephemere === 'object' ? brut.ephemere : null,
-      // ⚠️ L'accusé de réception (08-10-2026) : les envois que le PC a déjà lus. Absent
-      // d'un fichier plus ancien — rien n'est alors acquitté, et rien n'est perdu.
       lots_recus: Array.isArray(brut.lots_recus)
         ? brut.lots_recus.filter(function (u) { return typeof u === 'string'; })
         : [],
     };
   }
 
-  // ---- Le regroupement à deux niveaux, enseigne → thème (§6) ----
+  // ---- Les gestes faits ici ----
   //
-  // Miroir de `grouper` côté PC. Les deux écrans doivent montrer le MÊME rangement : c'est
+  // Un état : { coche, coche_le, quantite, commentaire, enseigne_id, pris, pris_le, parti }. Une heure vide
+  // dit « pas touché ici ». `parti` retient ce qui est déjà en route.
+
+  function copieAvec(objet, plus) {
+    return Object.assign({}, objet, plus);
+  }
+
+  var RIEN_COCHE = { coche: false, quantite: '', commentaire: '', enseigne_id: null };
+
+  function etatVierge() {
+    return { coche: false, coche_le: '', quantite: '', commentaire: '', enseigne_id: null, pris: false, pris_le: '', parti: '' };
+  }
+
+  /** Les articles tels qu'on doit les voir : ceux du PC, avec les gestes d'ici qui sont plus récents. */
+  function vueCourses(articles, etats) {
+    return (articles || []).map(function (a) {
+      var e = (etats || {})[a.uuid];
+      var vu = copieAvec(a, { coche_le: a.coche_le || '', pris_le: a.pris_le || '', pris: !!a.pris });
+      if (e && e.coche_le > vu.coche_le) {
+        Object.assign(vu, {
+          coche: e.coche, quantite: e.quantite, commentaire: e.commentaire,
+          coche_enseigne_id: e.enseigne_id, coche_le: e.coche_le,
+        });
+      }
+      if (e && e.pris_le > vu.pris_le) Object.assign(vu, { pris: e.pris, pris_le: e.pris_le });
+      // « Pris » ne veut rien dire d'un article qui n'est pas dans la liste.
+      if (!vu.coche) vu.pris = false;
+      return vu;
+    });
+  }
+
+  /**
+   * L'état d'un article après un geste. `vu` sort de `vueCourses`.
+   *  - `{ coche: true | false }` : il entre dans la liste, ou il en sort. Tout repart de zéro.
+   *  - `{ quantite, commentaire, enseigne_id }`, un seul suffit : on précise. « Pris » ne bouge pas.
+   *  - `{ pris: true | false }` : au magasin. La coche et son heure ne bougent pas.
+   */
+  function gesteCourse(vu, etat, geste) {
+    var e = copieAvec(etatVierge(), etat);
+    if (geste.pris !== undefined) return copieAvec(e, { pris: geste.pris, pris_le: heureApres(vu.pris_le) });
+    e.coche_le = heureApres(vu.coche_le);
+    if (geste.coche !== undefined) {
+      return Object.assign(e, RIEN_COCHE, { coche: geste.coche, pris: false, pris_le: heureApres(vu.pris_le) });
+    }
+    return Object.assign(e, {
+      coche: true, quantite: vu.quantite || '', commentaire: vu.commentaire || '',
+      enseigne_id: choisiAilleurs(vu) ? vu.coche_enseigne_id : null,
+    }, geste);
+  }
+
+  /** Ce qui reste à dire au PC : un geste que son fichier montre, ou qu'il a dépassé, s'oublie ici. */
+  function menageEtats(articles, etats) {
+    var auPc = {};
+    (articles || []).forEach(function (a) { auPc[a.uuid] = a; });
+    var reste = {};
+    Object.keys(etats || {}).forEach(function (u) {
+      var a = auPc[u];
+      var e = etats[u];
+      if (a && (e.coche_le > (a.coche_le || '') || e.pris_le > (a.pris_le || ''))) reste[u] = e;
+    });
+    return reste;
+  }
+
+  /** Deux copies des gestes (l'appli ouverte deux fois) : le plus récent de chaque. */
+  function fusionnerEtats(ici, la) {
+    var tout = copieAvec(ici || {});
+    Object.keys(la || {}).forEach(function (u) {
+      var a = tout[u];
+      var b = la[u];
+      if (!a) {
+        tout[u] = b;
+        return;
+      }
+      var veut = b.coche_le > a.coche_le ? b : a;
+      var pris = b.pris_le > a.pris_le ? b : a;
+      var e = copieAvec(veut, { pris: pris.pris, pris_le: pris.pris_le });
+      e.parti = [a.parti, b.parti].indexOf(signatureEtat(e)) === -1 ? '' : signatureEtat(e);
+      tout[u] = e;
+    });
+    return tout;
+  }
+
+  function signatureEtat(e) {
+    return e.coche_le + '|' + e.pris_le;
+  }
+
+  /** Combien de gestes ne sont pas encore en route. */
+  function nbEtatsAEnvoyer(etats) {
+    return Object.keys(etats || {}).filter(function (u) { return etats[u].parti !== signatureEtat(etats[u]); }).length;
+  }
+
+  function etatsPartis(etats) {
+    var tout = {};
+    Object.keys(etats).forEach(function (u) { tout[u] = copieAvec(etats[u], { parti: signatureEtat(etats[u]) }); });
+    return tout;
+  }
+
+  /** L'envoi s'est perdu : tout ce qui n'est pas confirmé repartira. */
+  function etatsARedire(etats) {
+    var tout = {};
+    Object.keys(etats).forEach(function (u) { tout[u] = copieAvec(etats[u], { parti: '' }); });
+    return tout;
+  }
+
+  /** L'envoi : TOUS les gestes que le PC n'a pas encore montrés. Le relire deux fois ne change rien. */
+  function lotCourses(etats, uuidLot, genereLe) {
+    return {
+      format: FORMAT_COCHES,
+      version: VERSION_ETATS,
+      uuid: uuidLot,
+      genere_le: genereLe,
+      etats: Object.keys(etats).map(function (u) {
+        var e = etats[u];
+        return {
+          article_uuid: u, coche: e.coche, coche_le: e.coche_le, quantite: e.quantite, commentaire: e.commentaire,
+          enseigne_id: e.enseigne_id, pris: e.pris, pris_le: e.pris_le,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Ce que le téléphone d'avant (v35) gardait, devenu des gestes datés. Une seule fois, au passage.
+   * `avant` : `coches` (faites ici, pas parties), `envoyees` (parties le `envoyees_le`, pas confirmées),
+   * `remise` (« Tout décocher » que le PC n'a pas encore lu ; parti le `remise_le`, s'il l'est), `pris`
+   * (de la liste affichée).
+   */
+  function etatsDepuisAvant(articles, avant) {
+    var etats = {};
+    (articles || []).forEach(function (a) {
+      var ici = avant.coches[a.uuid];
+      var envoyee = avant.envoyees[a.uuid];
+      var voulue = ici || envoyee;
+      var vu = vueCourses([a], {})[0];
+      if (voulue) {
+        etats[a.uuid] = gesteCourse(vu, null, {
+          quantite: voulue.quantite || vu.quantite, commentaire: voulue.commentaire || vu.commentaire,
+          enseigne_id: voulue.enseigne_id === undefined ? vu.coche_enseigne_id || null : voulue.enseigne_id,
+        });
+        // Partie avant : ce que le PC a fait depuis doit passer devant.
+        if (!ici && avant.envoyees_le) etats[a.uuid].coche_le = avant.envoyees_le;
+      } else if (avant.remise && vu.coche) {
+        etats[a.uuid] = gesteCourse(vu, null, { coche: false });
+        if (avant.remise_le) etats[a.uuid].coche_le = etats[a.uuid].pris_le = avant.remise_le;
+      }
+      if (avant.pris[a.uuid] && (voulue || (vu.coche && !avant.remise))) {
+        etats[a.uuid] = gesteCourse(vu, etats[a.uuid], { pris: true });
+      }
+    });
+    return etats;
+  }
+
+  // ---- Le regroupement à deux niveaux, magasin → rayon ----
+  //
+  // Miroir de `ranger` côté PC. Les deux écrans doivent montrer le MÊME rangement : c'est
   // ce qui fait qu'on retrouve un article au même endroit sur les deux appareils.
   function grouperCourses(articles, themes, enseignes) {
     var rangTheme = {};
@@ -2065,7 +2158,7 @@
       parEnseigne[cle][theme].push(a);
     });
 
-    // L'ordre des enseignes est celui de la BASE, que Julien réordonne à la main : c'est
+    // L'ordre des magasins est celui de la BASE, que Julien réordonne à la main : c'est
     // l'ordre dans lequel il fait ses courses.
     var rangEnseigne = {};
     (enseignes || []).forEach(function (e, i) { rangEnseigne[String(e.id)] = i; });
@@ -2087,7 +2180,6 @@
           cle: cle,
           id: id,
           libelle: id === null ? LIBELLE_SANS_ENSEIGNE : libelleEnseigne(enseignes, id),
-          volet: voletDe(enseignes, id),
           themes: blocs,
           total: total,
         };
@@ -2107,20 +2199,63 @@
       .toLowerCase();
   }
 
-  // Le filtre de l'écran : liste source, recherche (nom, remarque, notes), cochés seulement,
-  // thème et enseigne. Plusieurs mots = ET.
-  function filtrerCourses(articles, filtres) {
-    var f = filtres || {};
-    var mots = replierTexte(f.requete || '').split(/\s+/).filter(Boolean);
+  // Plusieurs mots = ET, et les mêmes champs que sur le PC : le rayon et la nature d'achat se cherchent
+  // aussi, les prix non.
+  function filtrerCourses(articles, requete, rapides) {
+    var mots = replierTexte(requete).split(/\s+/).filter(Boolean);
     return articles.filter(function (a) {
-      if (f.source === 'repas_rapides' && !a.repas_rapide) return false;
-      if (f.cochesSeulement && !a.coche) return false;
-      if (f.theme && a.theme !== f.theme) return false;
-      if (f.enseigne && a.enseigne_id !== f.enseigne) return false;
+      if (rapides && !a.repas_rapide) return false;
       if (mots.length === 0) return true;
-      var champs = replierTexte(a.nom) + ' ' + replierTexte(a.remarque) + ' ' + replierTexte(a.notes);
-      return mots.every(function (mot) { return champs.indexOf(mot) !== -1; });
+      var texte = replierTexte([a.nom, a.theme, a.famille, a.achat, a.enseigne_detail, a.remarque, a.notes].join('\n'));
+      return mots.every(function (mot) { return texte.indexOf(mot) !== -1; });
     });
+  }
+
+  /**
+   * Ma liste : les articles cochés, par magasin et par façon d'y acheter, « sur place » d'abord. Même ordre
+   * et mêmes lignes que sur le PC (`composer_volets` et `parMagasin`). `articles` sort de `vueCourses`.
+   *
+   * `passes` : ce qu'on n'a pas trouvé au drive et qu'on ira chercher soi-même. Ce choix reste ici.
+   */
+  function listeCourses(articles, enseignes, passes) {
+    var lignes = (articles || []).filter(function (a) { return a.coche; }).map(function (a) {
+      var ailleurs = choisiAilleurs(a);
+      var magasin = ailleurs ? a.coche_enseigne_id : a.enseigne_id;
+      var drive = voletCourse(a, enseignes) === 'drive_en_ligne';
+      var passe = drive && !!(passes || {})[a.uuid];
+      var libelle = libelleEnseigne(enseignes, magasin);
+      return {
+        uuid: a.uuid,
+        nom: a.nom,
+        theme: a.theme || '',
+        magasin: libelle,
+        lieu: drive && !passe ? 'drive' : 'sur place',
+        // Le détail de lieu n'a de sens que dans le magasin habituel.
+        detail: ailleurs || a.enseigne_detail === libelle ? '' : a.enseigne_detail || '',
+        quantite: a.quantite || '',
+        commentaire: a.commentaire || '',
+        remarque: a.remarque || '',
+        prix: (a.prix || {})[String(magasin)] || '',
+        rupture: ailleurs ? '' : String(a.indisponible_le || '').trim(),
+        pris: a.pris,
+        drive: drive,
+        passe: passe,
+      };
+    });
+    var cle = function (l) { return [l.lieu === 'drive' ? 1 : 0, l.magasin === LIBELLE_SANS_ENSEIGNE ? '' : l.magasin, l.theme, l.nom]; };
+    lignes.sort(function (x, y) {
+      var a = cle(x);
+      var b = cle(y);
+      for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+      return 0;
+    });
+    var groupes = [];
+    lignes.forEach(function (l) {
+      var dernier = groupes[groupes.length - 1];
+      if (dernier && dernier.magasin === l.magasin && dernier.lieu === l.lieu) dernier.lignes.push(l);
+      else groupes.push({ magasin: l.magasin, lieu: l.lieu, lignes: [l] });
+    });
+    return groupes;
   }
 
   // ---- Ce que le téléphone FABRIQUE ----
@@ -2137,9 +2272,8 @@
     );
   }
 
-  // ⚠️ **Le nom dit le sens** (demande du 08-10-2026 : « je veux que les choses soient
-  // correctement nommées »). C'était `coches courses …json` ; le PC lit encore l'ancien nom,
-  // mais plus rien ne l'écrit. Sans accents : ce nom passe par Android et par Drive.
+  // ⚠️ **Le nom dit le sens** (08-10-2026), et le relais n'accepte que celui-là. Sans accents : il passe
+  // par Android et par Drive.
   var PREFIXE_ENVOI = 'courses - du telephone vers le PC -';
   // Le fichier que le PC écrit pour le téléphone. Toujours le même nom.
   var NOM_FICHIER_PC = 'courses - du PC vers le telephone.json';
@@ -2148,151 +2282,18 @@
     return nomFichierCourses(PREFIXE_ENVOI, uuidLot, d);
   }
 
-  /**
-   * Le lot de coches (§8.2). **Additif seulement : un lot ne décoche JAMAIS.**
-   *
-   * `coches` est la carte locale { article_uuid: { quantite, commentaire } } — seules les
-   * coches POSÉES sur le téléphone y figurent. Une coche retirée ici disparaît simplement
-   * de la carte : elle ne devient pas un ordre de décochage, parce que décocher est un
-   * geste du PC.
-   */
-  function buildLotCoches(coches, uuidLot, genereLe, source, listeUuid, remise) {
-    // eslint-disable-next-line no-unused-vars
-    var lignes = Object.keys(coches || {}).map(function (uuidArticle) {
-      var c = coches[uuidArticle] || {};
-      var ligne = {
-        article_uuid: uuidArticle,
-        quantite: String(c.quantite || ''),
-        commentaire: String(c.commentaire || ''),
-      };
-      // L'enseigne choisie POUR CETTE COURSE, quand Julien en a désigné une. Absente
-      // sinon : le PC gardera alors celle de l'article.
-      if (c.enseigne_id !== undefined && c.enseigne_id !== null) {
-        ligne.enseigne_id = c.enseigne_id;
-      }
-      return ligne;
-    });
-    return {
-      format: FORMAT_COCHES,
-      version: VERSION_COURSES,
-      uuid: uuidLot,
-      genere_le: genereLe,
-      // (08-10-2026) Ce que le PC doit FAIRE de cet envoi : la liste, depuis cette liste
-      // source, sous l'identifiant que le téléphone a donné à la sienne. Champs additifs —
-      // un ancien PC les ignore et se contente de cocher.
-      source: source === 'repas_rapides' ? 'repas_rapides' : 'complete',
-      liste_uuid: String(listeUuid || ''),
-      // ⚠️⚠️ **La seule exception à « un lot ne décoche jamais »** (08-10-2026) : Julien a
-      // fait « Tout décocher » ici depuis son dernier envoi. Le PC décoche alors tout avant
-      // d'appliquer ces coches — qui sont, dans ce cas, l'état COMPLET du téléphone.
-      remise_a_zero: !!remise,
-      coches: lignes,
-    };
-  }
-
-  /**
-   * Les coches que le téléphone connaît en propre : celles déjà ENVOYÉES au PC (en attente
-   * de son accusé de réception) et celles faites depuis (08-10-2026). Une coche locale
-   * l'emporte sur l'envoyée du même article : c'est la parole la plus récente.
-   */
-  function fusionCochesCourses(envoyees, locales) {
-    var tout = {};
-    Object.keys(envoyees || {}).forEach(function (u) { tout[u] = envoyees[u]; });
-    Object.keys(locales || {}).forEach(function (u) { tout[u] = locales[u]; });
-    return tout;
-  }
-
-  /**
-   * ⚠️ **Le téléphone OUBLIE ce que le PC a reçu** (08-10-2026). Ses coches envoyées
-   * restaient chez lui pour toujours, et repartaient avec la course suivante. Dès que le
-   * fichier du PC dit « j'ai lu cet envoi », elles s'en vont : c'est le PC qui fait foi, et
-   * il les porte désormais lui-même.
-   */
-  function oublierEnvoyees(envoyees, lotsRecus) {
-    var recus = {};
-    (lotsRecus || []).forEach(function (u) { recus[u] = true; });
-    var reste = {};
-    Object.keys(envoyees || {}).forEach(function (u) {
-      var e = envoyees[u];
-      if (!e || !recus[e.lot]) reste[u] = e;
-    });
-    return reste;
-  }
-
-  /**
-   * Une liste éphémère fabriquée par le téléphone (§8.3), à partir du référentiel importé
-   * et des coches locales — **leur UNION** : ce que le PC avait déjà coché et ce que Julien
-   * vient de cocher ici partent ensemble.
-   *
-   * `origine` vaut `telephone` : c'est ce champ, et lui seul, qui dira au PC de la
-   * normaliser. Jamais l'endroit où le fichier se trouve.
-   */
-  function buildEphemereTelephone(articles, coches, source, uuidDoc, genereLe, enseignes) {
-    var volets = { sur_place: [], drive_en_ligne: [] };
-    (articles || []).forEach(function (a) {
-      var locale = (coches || {})[a.uuid];
-      if (!a.coche && !locale) return;
-      if (source === 'repas_rapides' && !a.repas_rapide) return;
-      var retenue = enseigneRetenue(a, coches);
-      var detournee = retenue !== a.enseigne_id;
-      var deporte = estDeporte(a, coches);
-      var ligne = {
-        article_uuid: a.uuid,
-        nom: a.nom,
-        theme: a.theme || '',
-        enseigne_principale: libelleEnseigne(enseignes, retenue),
-        // Le détail de lieu n'a de sens que pour l'enseigne d'origine : cocher « au
-        // marché » ne doit pas traîner « Super U rayon bio » derrière.
-        enseigne_detail: detournee ? '' : (a.enseigne_detail || ''),
-        // La quantité du téléphone prend le pas si elle est renseignée — même règle que la
-        // fusion des coches côté PC.
-        quantite: (locale && locale.quantite) || a.quantite || '',
-        commentaire: (locale && locale.commentaire) || a.commentaire || '',
-        // UN prix : celui de l'enseigne retenue.
-        prix: (a.prix || {})[String(retenue)] || '',
-        remarque: a.remarque || '',
-        achat: a.achat || '',
-        // ⚠️ La marque de déport ne part QUE si le déport a bien eu lieu : un article en
-        // rupture mais coché « plutôt au marché » n'est pas déporté, Julien a déjà décidé
-        // où aller. Le champ veut dire « cette ligne est ici À CAUSE d'une rupture ».
-        indisponible_le: deporte ? String(a.indisponible_le || '').trim() : '',
-      };
-      volets[voletCourse(a, enseignes, coches)].push(ligne);
-    });
-    var parLieu = function (x, y) {
-      var a = (x.enseigne_principale || '') + ' ' + (x.theme || '') + ' ' + x.nom;
-      var b = (y.enseigne_principale || '') + ' ' + (y.theme || '') + ' ' + y.nom;
-      return a < b ? -1 : a > b ? 1 : 0;
-    };
-    volets.sur_place.sort(parLieu);
-    volets.drive_en_ligne.sort(parLieu);
-    return {
-      format: FORMAT_EPHEMERE,
-      version: VERSION_COURSES,
-      uuid: uuidDoc,
-      genere_le: genereLe,
-      origine: 'telephone',
-      source: source === 'repas_rapides' ? 'repas_rapides' : 'complete',
-      remplace_uuid: '',
-      volets: volets,
-    };
-  }
-
   function documentJson(doc) {
     return JSON.stringify(doc, null, 2);
   }
 
-
   global.Core = {
     PREFIXE_LIAISON: PREFIXE_LIAISON,
     parseCodeLiaison: parseCodeLiaison,
-    listeTelRemplacee: listeTelRemplacee,
     FORMAT_LOT: FORMAT_LOT,
     FORMAT_PROJETS: FORMAT_PROJETS,
     FORMAT_BACKLOGS: FORMAT_BACKLOGS,
     FORMAT_COURSES: FORMAT_COURSES,
     FORMAT_COCHES: FORMAT_COCHES,
-    FORMAT_EPHEMERE: FORMAT_EPHEMERE,
     VERSION: VERSION,
     SEPARATEUR: SEPARATEUR,
     dateISO: dateISO,
@@ -2392,11 +2393,20 @@
     effacerRiche: effacerRiche,
     supprimerSelectionRiche: supprimerSelectionRiche,
     copierPucesRiches: copierPucesRiches,
-    // Courses (18-08-2026) — 5ᵉ onglet.
+    // Courses.
     parseCourses: parseCourses,
+    vueCourses: vueCourses,
+    gesteCourse: gesteCourse,
+    menageEtats: menageEtats,
+    fusionnerEtats: fusionnerEtats,
+    nbEtatsAEnvoyer: nbEtatsAEnvoyer,
+    etatsPartis: etatsPartis,
+    etatsARedire: etatsARedire,
+    lotCourses: lotCourses,
+    etatsDepuisAvant: etatsDepuisAvant,
+    listeCourses: listeCourses,
     voletDe: voletDe,
     voletCourse: voletCourse,
-    estDeporte: estDeporte,
     jourFrancaisCourses: jourFrancaisCourses,
     libelleEnseigne: libelleEnseigne,
     grouperCourses: grouperCourses,
@@ -2404,13 +2414,7 @@
     replierTexte: replierTexte,
     cochesFilename: cochesFilename,
     NOM_FICHIER_PC: NOM_FICHIER_PC,
-    buildLotCoches: buildLotCoches,
-    fusionCochesCourses: fusionCochesCourses,
-    oublierEnvoyees: oublierEnvoyees,
-    buildEphemereTelephone: buildEphemereTelephone,
     documentJson: documentJson,
     VERSION_COURSES: VERSION_COURSES,
-    enseignePar: enseignePar,
-    enseigneRetenue: enseigneRetenue,
   };
 })(window);

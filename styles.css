@@ -1846,520 +1846,280 @@ h2.titre-idee {
 }
 
 /* ==========================================================================
-   COURSES (SPEC du 18-08-2026) — 5ᵉ onglet.
+   COURSES (SPEC_courses_vivantes du 25-12-2026)
 
-   Une règle domine tout : **c'est un pouce qui coche, en magasin, une main
-   pleine**. Les cases font 34 px de côté, les cibles de clic couvrent toute la
-   ligne, et l'état coché se voit de loin — case pleine + libellé barré.
+   Une règle domine tout : c'est un pouce qui coche, en magasin, une main pleine. La cible couvre toute la
+   ligne, et sa hauteur ne change jamais à la coche.
    ========================================================================== */
 
-.bloc-courses-entete {
-  padding-bottom: 12px;
-}
-
-.courses-bascule {
+.courses-vues {
   display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.courses-bascule .bouton {
-  flex: 1 1 0;
-}
-
-.courses-filtres-tel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.courses-filtre-case {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 16px;
-}
-
-.courses-filtre-case input {
-  width: 24px;
-  height: 24px;
-}
-
-.courses-barre-tel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 10px;
-}
-
-/* ---- Niveau 1 : l'enseigne ---- */
-
-.bloc-enseigne {
-  padding: 0;
-  overflow: hidden;
-}
-
-.courses-entete-tel,
-.courses-entete-theme-tel {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 0;
+  gap: 4px;
+  margin-top: 16px;
+  padding: 4px;
   background: rgba(52, 80, 90, 0.09);
+  border-radius: 12px;
+}
+
+.courses-vue {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
   font: inherit;
   font-size: 17px;
-  text-align: left;
-  color: inherit;
+  color: var(--ardoise);
+  background: none;
+  border: none;
+  border-radius: 9px;
+  padding: 8px 6px;
+  cursor: pointer;
 }
 
-.courses-entete-theme-tel {
-  background: transparent;
-  font-size: 15px;
-  padding: 10px 16px 10px 30px;
-  border-top: 1px solid rgba(52, 80, 90, 0.08);
+.courses-vue-active {
+  font-weight: 700;
+  color: var(--creme);
+  background: var(--ardoise);
 }
 
-.courses-chevron-tel {
-  width: 14px;
-  opacity: 0.55;
-}
-
-.courses-titre-tel {
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 15px;
-}
-
-.courses-compte-tel {
-  margin-left: auto;
-  font-size: 14px;
-  opacity: 0.6;
-}
-
-.courses-compte-tel strong {
-  opacity: 1;
-  color: var(--sauge, #7c9b86);
-}
-
-/* ---- La ligne d'un article ---- */
-
-.courses-article-tel,
-.courses-pris-tel {
+/* Le filtre, ou le compte des « pris », et « Tout décocher » à droite. */
+.courses-rangee {
   display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  width: 100%;
-  padding: 12px 16px;
-  border: 0;
-  border-top: 1px solid rgba(52, 80, 90, 0.07);
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  color: inherit;
+  align-items: center;
+  min-height: 44px;
+  margin: 10px 0 4px;
 }
 
-.courses-article-tel.coche,
-.courses-pris-tel.pris {
+.courses-tout {
+  margin-left: auto;
+  min-height: 44px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ardoise);
+  background: none;
+  border: none;
+  padding: 8px 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.courses-rapides {
+  border-radius: 999px;
+}
+
+.courses-rapides-actif {
+  color: var(--creme);
+  background: var(--ardoise);
+  border-color: var(--ardoise);
+}
+
+.courses-magasin {
+  border-bottom: 1px solid var(--trait);
+}
+
+.courses-magasin-tete {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-height: 52px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--encre);
+  background: none;
+  border: none;
+  padding: 13px 4px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.courses-magasin-tete small {
+  margin-left: auto;
+  flex: none;
+  font-size: 15px;
+  font-weight: 400;
+  color: rgba(38, 40, 42, 0.6);
+}
+
+.courses-rayon,
+.courses-groupe {
+  margin: 0;
+  padding: 10px 4px 6px;
+  font-size: 15px;
+  font-weight: 400;
+  color: rgba(38, 40, 42, 0.62);
+}
+
+.courses-groupe {
+  margin-top: 14px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--encre);
+}
+
+.courses-groupe small {
+  font-size: 15px;
+  font-weight: 400;
+  color: rgba(38, 40, 42, 0.6);
+}
+
+.courses-lignes {
+  margin-bottom: 10px;
+  overflow: hidden;
+  background: var(--papier);
+  border-radius: 12px;
+}
+
+.course {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  border-top: 1px solid rgba(52, 80, 90, 0.09);
+}
+
+.course:first-child {
+  border-top: none;
+}
+
+.course-oui {
   background: rgba(124, 155, 134, 0.13);
 }
 
-/* Grosse case : 34 px, c'est la taille qu'un pouce vise sans regarder. */
-.courses-case-tel {
-  flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  border: 2px solid rgba(52, 80, 90, 0.4);
-  border-radius: 7px;
-  background: #fffdf9;
-  font-size: 20px;
-  line-height: 30px;
-  text-align: center;
-  color: transparent;
-  padding: 0;
-}
-
-.courses-case-tel.cochee {
-  background: var(--sauge, #7c9b86);
-  border-color: var(--sauge, #7c9b86);
-  color: #fff;
-}
-
-.courses-corps-tel {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.courses-nom-tel {
-  font-size: 17px;
-  line-height: 1.3;
-}
-
-/* Coché = TRÈS visible (§6) : la case est pleine ET le libellé est barré. */
-.courses-pris-tel.pris .courses-nom-tel {
-  text-decoration: line-through;
-  opacity: 0.5;
-}
-
-.courses-lieu-tel,
-.courses-remarque-tel,
-.courses-commentaire-tel {
-  font-size: 13px;
-  line-height: 1.35;
-  opacity: 0.6;
-}
-
-.courses-commentaire-tel {
-  font-style: italic;
-}
-
-.courses-lieu-titre {
-  margin: 12px 0 0;
-  padding: 0 16px;
-  font-weight: 600;
-  opacity: 0.75;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 13px;
-}
-
-.courses-quantite-tel {
-  align-self: flex-start;
-  font-size: 14px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 5px;
-  background: rgba(52, 80, 90, 0.12);
-}
-
-.courses-saisie-tel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.bouton-mince {
-  align-self: flex-start;
-  padding: 5px 12px;
-  font-size: 14px;
-  margin-top: 6px;
-}
-
-/* ==========================================================================
-   COURSES (SPEC du 18-08-2026) — 5ᵉ onglet.
-
-   Une règle domine tout : **c'est un pouce qui coche, en magasin, une main
-   pleine**. Les cases font 34 px de côté, les cibles de clic couvrent toute la
-   ligne, et l'état coché se voit de loin — case pleine + libellé barré.
-   ========================================================================== */
-
-.bloc-courses-entete {
-  padding-bottom: 12px;
-}
-
-.courses-bascule {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.courses-bascule .bouton {
+.course-clic {
   flex: 1 1 0;
-  /* La marge des boutons empilés ne vaut pas ici : elle décalait le second de 12 px. */
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 56px;
+  font: inherit;
+  font-size: 17px;
+  line-height: 1.35;
+  color: var(--encre);
+  background: none;
+  border: none;
+  padding: 9px 4px 9px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.course-case {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  color: #ffffff;
+  border: 2px solid rgba(52, 80, 90, 0.4);
+  border-radius: 8px;
+}
+
+.course-oui .course-case {
+  background: var(--sauge);
+  border-color: var(--sauge);
+}
+
+.course-texte {
+  flex: 1;
+  min-width: 0;
+}
+
+.course-nom,
+.course-detail {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.course-nom b {
+  font-weight: 500;
+}
+
+.course-quantite {
+  font-weight: 700;
+  color: var(--ardoise);
+}
+
+.course-detail {
+  font-size: 15px;
+  color: rgba(38, 40, 42, 0.62);
+}
+
+/* Déjà pris : barré et pâli, mais à sa place. */
+.course-prise .course-nom b {
+  text-decoration: line-through;
+}
+
+.course-prise .course-texte {
+  opacity: 0.55;
+}
+
+.course-prix {
+  flex: none;
+  font-size: 14px;
+  color: rgba(38, 40, 42, 0.6);
+}
+
+/* « ⋯ », « 🛒 » et « ↩ » : à côté de la ligne, dans la hauteur qui existe déjà. */
+.course-geste {
+  flex: none;
+  width: 48px;
+  min-height: 56px;
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--ardoise);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.course-geste-cache {
+  visibility: hidden;
+}
+
+.course-saisie {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 14px;
+  /* Ouverte en bas de l'écran, elle se montre au-dessus des onglets. */
+  scroll-margin: 130px 0 90px;
+}
+
+.course-saisie-boutons {
+  display: flex;
+  gap: 8px;
+}
+
+.course-saisie-boutons .bouton {
   margin-top: 0;
+  padding: 13px 16px;
 }
 
-.courses-filtres-tel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.courses-filtre-case {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 16px;
-}
-
-.courses-filtre-case input {
-  width: 24px;
-  height: 24px;
-}
-
-.courses-barre-tel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 10px;
-}
-
-/* ---- Niveau 1 : l'enseigne ---- */
-
-.bloc-enseigne {
-  padding: 0;
-  overflow: hidden;
-}
-
-.courses-entete-tel,
-.courses-entete-theme-tel {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 0;
-  background: rgba(52, 80, 90, 0.09);
-  font: inherit;
-  font-size: 17px;
-  text-align: left;
-  color: inherit;
-}
-
-.courses-entete-theme-tel {
-  background: transparent;
-  font-size: 15px;
-  padding: 10px 16px 10px 30px;
-  border-top: 1px solid rgba(52, 80, 90, 0.08);
-}
-
-.courses-chevron-tel {
-  width: 14px;
-  opacity: 0.55;
-}
-
-.courses-titre-tel {
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 15px;
-}
-
-.courses-compte-tel {
-  margin-left: auto;
-  font-size: 14px;
-  opacity: 0.6;
-}
-
-.courses-compte-tel strong {
-  opacity: 1;
-  color: var(--sauge, #7c9b86);
-}
-
-/* ---- La ligne d'un article ---- */
-
-.courses-article-tel,
-.courses-pris-tel {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  width: 100%;
-  padding: 12px 16px;
-  border: 0;
-  border-top: 1px solid rgba(52, 80, 90, 0.07);
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  color: inherit;
-}
-
-.courses-article-tel.coche,
-.courses-pris-tel.pris {
-  background: rgba(124, 155, 134, 0.13);
-}
-
-/* Grosse case : 34 px, c'est la taille qu'un pouce vise sans regarder. */
-.courses-case-tel {
-  flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  border: 2px solid rgba(52, 80, 90, 0.4);
-  border-radius: 7px;
-  background: #fffdf9;
-  font-size: 20px;
-  line-height: 30px;
-  text-align: center;
-  color: transparent;
-  padding: 0;
-}
-
-.courses-case-tel.cochee {
-  background: var(--sauge, #7c9b86);
-  border-color: var(--sauge, #7c9b86);
-  color: #fff;
-}
-
-.courses-corps-tel {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.courses-nom-tel {
-  font-size: 17px;
-  line-height: 1.3;
-}
-
-/* Coché = TRÈS visible (§6) : la case est pleine ET le libellé est barré. */
-.courses-pris-tel.pris .courses-nom-tel {
-  text-decoration: line-through;
-  opacity: 0.5;
-}
-
-.courses-lieu-tel,
-.courses-remarque-tel,
-.courses-commentaire-tel {
-  font-size: 13px;
-  line-height: 1.35;
-  opacity: 0.6;
-}
-
-.courses-commentaire-tel {
-  font-style: italic;
-}
-
-.courses-lieu-titre {
-  margin: 12px 0 0;
-  padding: 0 16px;
-  font-weight: 600;
-  opacity: 0.75;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 13px;
-}
-
-.courses-quantite-tel {
-  align-self: flex-start;
-  font-size: 14px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 5px;
-  background: rgba(52, 80, 90, 0.12);
-}
-
-.courses-saisie-tel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.bouton-mince {
-  align-self: flex-start;
-  padding: 5px 12px;
-  font-size: 14px;
-  margin-top: 6px;
-}
-
-/* ---- Migration 30 : prix de l'enseigne retenue, et enseigne choisie à la coche ---- */
-
-.courses-prix-tel {
-  align-self: flex-start;
-  font-size: 13px;
-  opacity: 0.7;
-}
-
-/* L'article part ailleurs que chez son enseigne habituelle, pour cette course seulement. */
-.badge-detour {
-  background: rgba(52, 80, 90, 0.16);
-  color: var(--ardoise, #34505a);
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-/* ---- Le volet par article, et la rupture temporaire (migration 31, 08-09-2026) ---- */
-
-/* L'exception de volet : cet article-là ne suit pas son enseigne. Discret — c'est un état
-   normal, pas une alerte. */
-.badge-volet {
-  background: transparent;
-  border: 1px solid rgba(52, 80, 90, 0.32);
-  color: var(--ardoise, #34505a);
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-/* La rupture, elle, est une ANOMALIE qu'on veut voir : terracotta, la couleur des colonnes
-   de Backlog. ⚠️ Pas l'écarlate de la recherche globale, qui ne veut dire qu'une chose. */
+.badge-detour,
+.badge-volet,
 .badge-rupture {
+  color: var(--ardoise);
+  background: rgba(52, 80, 90, 0.16);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* L'article qui ne suit pas son magasin : discret, c'est un état normal. */
+.badge-volet {
+  background: none;
+  border: 1px solid rgba(52, 80, 90, 0.32);
+}
+
+/* La rupture se veut visible : terracotta. ⚠️ Pas l'écarlate de la recherche, qui ne dit qu'une chose. */
+.badge-rupture {
+  color: #8c4321;
   background: rgba(200, 98, 52, 0.18);
   border: 1px solid rgba(200, 98, 52, 0.45);
-  color: #8c4321;
-  text-transform: none;
-  letter-spacing: 0;
-}
-
-.courses-saisie-tel select.champ {
-  font-size: 15px;
-}
-
-/* Cochée sur le PC : la case le dit et n'accepte plus l'appui — un geste sans effet est
-   pire qu'un bouton visiblement fermé. */
-.courses-case-tel.cochee-pc {
-  opacity: 0.62;
-  border-style: dashed;
-}
-
-/* « Préciser » : à droite de la ligne, dans la hauteur qui existe déjà.
-   34 px comme la case à cocher — c'est la mesure d'un pouce, et c'est la même partout. */
-.courses-preciser-tel {
-  flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  border: 1px solid rgba(52, 80, 90, 0.3);
-  border-radius: 7px;
-  background: transparent;
-  font: inherit;
-  font-size: 18px;
-  line-height: 1;
-  color: rgba(52, 80, 90, 0.75);
-  padding: 0;
-}
-
-/* Une ligne de la liste à faire = la grande cible « pris » + le bouton de bascule à côté.
-   ⚠️ Le bouton est un FRÈRE de la ligne : un <button> dans un <button> n'est pas valide. */
-.courses-ligne-tel {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  border-top: 1px solid rgba(52, 80, 90, 0.07);
-}
-
-.courses-ligne-tel.pris {
-  background: rgba(124, 155, 134, 0.13);
-}
-
-/* La ligne porte désormais le liseré et le fond : le bouton ne les redouble pas. */
-.courses-ligne-tel .courses-pris-tel {
-  border-top: 0;
-  background: transparent;
-}
-
-/* « Je ne le trouve pas au drive, je l'achèterai sur place. » 34 px, comme la case. */
-.courses-bascule-tel {
-  flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  margin-right: 12px;
-  border: 1px solid rgba(52, 80, 90, 0.3);
-  border-radius: 7px;
-  background: transparent;
-  font: inherit;
-  font-size: 17px;
-  line-height: 1;
-  padding: 0;
 }
 
 /* Sur la liste des notes, le message se pose au-dessus de « + » et du micro. */

@@ -95,53 +95,22 @@
     // (second avenant) : affiché dans Échanges, pour qu'un défaut se LISE sur le téléphone
     // au lieu de se deviner.
     diagnosticNotif: 'pas encore tenté',
-    // ---- Courses (18-08-2026), 5ᵉ onglet ----
-    // Le référentiel importé (`courses.json`), ou `null` tant qu'il n'est pas arrivé.
+    // ---- Courses ----
+    // Le fichier du PC, ou `null` tant qu'il n'est pas arrivé.
     courses: null,
-    // `referentiel` (cochable) ou `ephemere` (la liste qu'on tient en magasin).
-    vueCourses: 'referentiel',
-    sourceCourses: 'complete',
+    // Les gestes faits ici que le fichier du PC ne montre pas encore (`core.js`, « COURSES »).
+    etatsCourses: {},
+    // 'articles' (on coche) ou 'liste' (celle qu'on tient en magasin).
+    vueCourses: 'articles',
     rechercheCourses: '',
-    cochesSeulementCourses: false,
-    themeCourses: '',
-    enseigneCourses: '',
-    // Jetons de pliage : `e:<enseigne>` et `t:<enseigne>|<theme>`. Purement d'écran.
-    replisCourses: {},
-    // ⚠️ **Les coches du téléphone sont LOCALES** (§6) : une carte uuid → { quantite,
-    // commentaire } qui ne contient QUE ce que Julien a coché ici. Elle ne modifie pas le
-    // référentiel importé, et c'est ce qui rend l'envoi purement additif.
-    cochesCourses: {},
-    // ⚠️ **Les coches DÉJÀ ENVOYÉES au PC** (08-10-2026) : même forme, plus `lot`, l'envoi
-    // qui les a portées. Elles restent cochées ici — inertes, comme celles du PC — jusqu'à
-    // ce que le fichier du PC dise qu'il les a lues ; elles s'en vont alors (`lots_recus`).
-    // Avant, elles restaient locales pour toujours et repartaient avec la course suivante.
-    cochesEnvoyees: {},
-    // ⚠️ **La liste faite SUR LE TÉLÉPHONE au moment d'envoyer** (08-10-2026 : « oui, dès
-    // l'envoi »). Elle s'affiche tout de suite, PC éteint ou pas. Un fichier du PC plus
-    // récent la remplace — c'est ce qui fait remonter les modifications faites là-bas.
-    listeTel: null,
-    // ⚠️⚠️ **« Tout décocher » fait ICI, en attente du PC** (08-10-2026 : « pourquoi je ne
-    // peux pas tout décocher sur le téléphone ? »). `null`, ou { lots: [...] } — les envois
-    // qui ont porté la remise. Tant qu'elle est là, les coches reçues du PC sont IGNORÉES à
-    // l'écran (le PC va les perdre), et chaque envoi porte la remise avec l'état complet du
-    // téléphone. Elle s'en va quand le fichier du PC acquitte un de ces envois.
-    remiseCourses: null,
-    // Le « pris » de la liste éphémère — local aussi, et il ne part JAMAIS : la liste est
-    // jetable, deux vues du même papier n'ont pas à se synchroniser.
-    // ⚠️ **Rattaché à UNE liste** (08-10-2026) : { pour: '<uuid de la liste>', articles }.
-    // Il était global, et ce qu'on avait pris en septembre apparaissait déjà pris dans la
-    // liste d'octobre. Une liste neuve repart de zéro.
-    prisCourses: { pour: '', articles: {} },
-    // ⚠️ **Les articles qu'on a fait passer du drive au « sur place », ICI et ICI SEULEMENT.**
-    // Julien commande son drive, ne trouve pas un article, et veut l'acheter en magasin sans
-    // rien renvoyer au PC : c'est une décision prise dans le rayon, pas une correction du
-    // référentiel. Elle ne part donc dans aucun fichier, et le PC n'en saura jamais rien.
-    // Forme : { pour: '<uuid de la liste éphémère>', articles: { '<uuid>': true } } — la
-    // liste est nommée pour que les bascules d'hier ne s'appliquent pas à celle de demain.
-    voletForce: { pour: '', articles: {} },
-    // L'article dont la saisie quantité + commentaire est ouverte.
+    rapidesCourses: false,
+    // Magasins dépliés, par leur clé. `null` : rien choisi, le premier est ouvert.
+    magasinsOuverts: null,
+    // ⚠️ Ce qu'on n'a pas trouvé au drive et qu'on prendra sur place : une décision du moment, qui reste
+    // sur CE téléphone. Le PC n'en saura rien.
+    passesCourses: {},
+    // L'article dont la précision est ouverte.
     saisieCourses: null,
-    lotCoursesPret: null,
     dernierLotCourses: null,
     // ---- Échanges automatiques (23-12-2026) ----
     // { url, cle } ou `null`. Sans liaison, tout marche par fichier, comme avant.
@@ -269,9 +238,17 @@
     return compter(enAttente());
   }
 
+  // Les courses qui n'ont pas encore quitté ce téléphone.
+  function nbCoursesEnAttente() {
+    var dansLaBoite = S.boite.some(function (f) { return f.courses; });
+    return dansLaBoite ? Object.keys(S.etatsCourses).length : Core.nbEtatsAEnvoyer(S.etatsCourses);
+  }
+
   // L'état des échanges en quelques mots, visible de partout.
   function phraseEtat(attente) {
-    var notes = compterEnAttente();
+    var courses = nbCoursesEnAttente();
+    var notes = [attente > 0 && compterEnAttente(), courses > 0 && pluriel(courses, 'article')].filter(Boolean).join(' et ');
+    attente += courses;
     if (!S.liaison) return attente === 0 ? 'Tout est envoyé' : notes + ' à envoyer';
     if (S.echange.echec) {
       return (attente > 0 ? notes + ' en attente · ' : '') +
@@ -284,7 +261,7 @@
   var TITRES = { notes: 'Notes', idees: 'Idées', tickets: 'Backlog', courses: 'Courses' };
 
   function classeEtat() {
-    return 'etat-echanges' + (nbEnAttente() > 0 || (S.liaison && S.echange.echec) ? ' etat-echanges-actif' : '');
+    return 'etat-echanges' + (nbEnAttente() + nbCoursesEnAttente() > 0 || (S.liaison && S.echange.echec) ? ' etat-echanges-actif' : '');
   }
 
   function entete() {
@@ -1219,6 +1196,14 @@
     );
   }
 
+  function boutonEchanger(libelle) {
+    return (
+      '<button type="button" class="bouton bouton-fort" data-action="echanger"' +
+      (S.echangeManuel ? ' disabled' : '') + '>' +
+      (S.echangeManuel ? 'Échange en cours…' : libelle) + '</button>'
+    );
+  }
+
   // Un PC d'avant n'envoie pas ses tickets avec leur identité : rien à montrer, et rien à créer ici.
   function attenteTickets() {
     return (
@@ -1426,7 +1411,7 @@
         '<div class="feuille" data-stop="1">' +
         '<h3 class="feuille-titre">' +
         (courses
-          ? 'Envoyé au PC — ' + S.depot.nb + (S.depot.nb === 1 ? ' coche' : ' coches')
+          ? pluriel(S.depot.nb, 'article') + ' : fichier prêt'
           : S.depot.dit + ' : fichier prêt') +
         '</h3>' +
         '<p class="explication">Le fichier est dans tes <strong>Téléchargements</strong> :</p>' +
@@ -1436,14 +1421,8 @@
         '<li>Va dans le dossier <strong>synchronisation cockpit</strong>.</li>' +
         '<li>Bouton <strong>+</strong>, puis <strong>Importer</strong>.</li>' +
         '<li>Choisis ce fichier dans tes <strong>Téléchargements</strong>.</li>' +
-        (courses
-          ? '<li>Sur le PC, onglet <strong>Courses</strong> : <strong>Synchroniser</strong>. ' +
-            'Le PC fait la liste éphémère tout seul.</li>'
-          : '<li>C\'est tout : le Cockpit ouvert sur le PC le lit tout seul.</li>') +
+        '<li>C\'est tout : le Cockpit ouvert sur le PC le lit tout seul.</li>' +
         '</ol>' +
-        (courses
-          ? '<p class="explication">Ta liste à faire est déjà là, dans <strong>Liste à faire</strong>.</p>'
-          : '') +
         '<button type="button" class="bouton bouton-fort" data-action="depot-fait">C\'est déposé</button>' +
         '<button type="button" class="bouton bouton-doux" data-action="' +
         (courses ? 'courses-retelecharger' : 'retelecharger') + '">Retélécharger le fichier</button>' +
@@ -1730,575 +1709,370 @@
   }
 
   // ==========================================================================
-  // Écran 5 : COURSES (SPEC du 18-08-2026)
+  // Écran 5 : COURSES (SPEC_courses_vivantes du 25-12-2026)
   //
-  // Deux sous-vues : le **Référentiel** (cochable au pouce) et la **Liste éphémère**
-  // (celle qu'on tient en magasin). Rien ne part tout seul : le téléphone fabrique des
-  // fichiers, Julien les dépose.
-  //
-  // ⚠️ **Les coches d'ici sont LOCALES jusqu'à l'envoi** (§6). Elles ne modifient pas le
-  // référentiel importé : elles vivent à part, dans `S.cochesCourses`, et c'est ce qui
-  // permet de les envoyer sans jamais décocher quoi que ce soit sur le PC.
-  //
-  // ⚠️ **Le « pris » ne voyage JAMAIS** (§6) : la liste éphémère est jetable, et deux vues
-  // du même papier n'ont pas à se synchroniser.
+  // Deux vues : « Mes articles », où l'on coche, et « Ma liste », celle qu'on tient en magasin. Cocher met
+  // dans la liste, ici et au PC : rien à envoyer. Les gestes d'ici vivent dans `S.etatsCourses`, à côté du
+  // fichier du PC, jusqu'à ce que ce fichier les montre (`core.js`, « COURSES »).
   // ==========================================================================
 
-  /**
-   * Les articles tels que le téléphone doit les VOIR. D'ordinaire, ceux du fichier du PC.
-   * ⚠️ **Après un « Tout décocher » fait ici et pas encore acquitté par le PC** (08-10-2026),
-   * les coches du PC sont effacées de la vue — quantité, commentaire et lieu compris : le PC
-   * va les perdre au prochain envoi, et la liste du téléphone ne doit pas les reprendre.
-   * Tout ce qui lit une coche du PC passe par ici, jamais par `S.courses.articles`.
-   */
+  /** Les articles tels qu'on doit les VOIR. Tout passe par ici, jamais par `S.courses.articles`. */
   function articlesCourses() {
-    var articles = S.courses ? S.courses.articles : [];
-    if (!S.remiseCourses) return articles;
-    return articles.map(function (a) {
-      if (!a.coche) return a;
-      var vierge = {};
-      Object.keys(a).forEach(function (k) { vierge[k] = a[k]; });
-      vierge.coche = false;
-      vierge.quantite = '';
-      vierge.commentaire = '';
-      vierge.coche_enseigne_id = null;
-      return vierge;
+    return S.courses ? Core.vueCourses(S.courses.articles, S.etatsCourses) : [];
+  }
+
+  function cochesCourses() {
+    return articlesCourses().filter(function (a) { return a.coche; });
+  }
+
+  // Un geste part après quelques secondes de calme : cocher dix articles ne fait qu'un envoi.
+  var CALME_COURSES = 3000;
+  // Un envoi du téléphone est lu en moins d'une minute quand le PC est allumé. Si le PC a réécrit son fichier
+  // dix minutes APRÈS un départ sans montrer le geste, l'envoi s'est perdu en route.
+  var PERDU_APRES = 10 * 60000;
+  var gesteCoursesLe = 0;
+  var minuteurCourses = null;
+  var fileCourses = Promise.resolve();
+
+  /** Le même geste sur un ou plusieurs articles. */
+  function changerCourses(uuids, geste) {
+    var tout = Object.assign({}, S.etatsCourses);
+    articlesCourses().forEach(function (a) {
+      if (uuids.indexOf(a.uuid) !== -1) tout[a.uuid] = Core.gesteCourse(a, tout[a.uuid], geste);
     });
+    S.etatsCourses = tout;
+    garderCourses();
+    if (geste.coche !== undefined) oublierPasses();
+    gesteCoursesLe = Date.now();
+    clearTimeout(minuteurCourses);
+    minuteurCourses = setTimeout(echanger, CALME_COURSES + 100);
   }
 
-  function enregistrerRemise() {
-    return Store.ecrireMeta('courses_remise', S.remiseCourses).catch(function () {});
+  // ⚠️ L'appli peut être ouverte deux fois (l'icône et Chrome) : on n'écrit jamais par-dessus les gestes de
+  // l'autre, on les réunit.
+  function garderCourses() {
+    fileCourses = fileCourses
+      .then(function () {
+        return Promise.all([Store.lireMeta('courses_etats', null), Store.lireMeta('courses_attendues', '')]);
+      })
+      .then(function (r) {
+        var reunis = Core.fusionnerEtats(S.etatsCourses, r[0]);
+        S.etatsCourses = S.courses ? Core.menageEtats(S.courses.articles, reunis) : reunis;
+        var enRoute = S.boite.some(function (f) { return f.courses; });
+        if (S.courses && r[1] && S.courses.genere_le > r[1] && !enRoute) {
+          S.etatsCourses = Core.etatsARedire(S.etatsCourses);
+        }
+        return Store.ecrireMeta('courses_etats', S.etatsCourses);
+      })
+      .catch(function () {});
+    return fileCourses;
   }
 
-  // Les enseignes de l'instantané — le téléphone ne connaît plus aucun libellé en dur
-  // depuis la migration 30 : il affiche ce que `courses.json` lui donne.
-  function enseignesCourses() {
-    return S.courses ? S.courses.enseignes || [] : [];
+  // « Pas trouvé au drive, je le prends sur place » ne vaut que pour cette course.
+  function oublierPasses() {
+    var reste = {};
+    cochesCourses().forEach(function (a) { if (S.passesCourses[a.uuid]) reste[a.uuid] = true; });
+    if (Object.keys(reste).length === Object.keys(S.passesCourses).length) return;
+    S.passesCourses = reste;
+    garderPasses();
   }
 
-  // Une coche locale, ou `null`. La carte ne contient QUE ce que le téléphone a coché
-  // depuis son dernier envoi.
-  function cocheLocale(uuid) {
-    return S.cochesCourses[uuid] || null;
+  // Ce que l'autre fenêtre a changé se montre dès que le doigt est levé.
+  function coursesBientot() {
+    if (S.ecran === 'courses' && S.courses && !ecranOccupe()) render();
   }
 
-  // Une coche déjà partie vers le PC, en attente de son accusé de réception, ou `null`.
-  function cocheEnvoyee(uuid) {
-    return S.cochesEnvoyees[uuid] || null;
+  function garderPasses() {
+    Store.ecrireMeta('courses_passes', S.passesCourses).catch(function () {});
   }
 
-  // Ce que le téléphone sait d'une coche à lui — la locale d'abord, l'envoyée sinon.
-  function cocheVue(uuid) {
-    return cocheLocale(uuid) || cocheEnvoyee(uuid);
+  function lotCoursesDuMoment() {
+    var maintenant = new Date();
+    var uuid = Core.uuid();
+    return {
+      nom: Core.cochesFilename(uuid, maintenant),
+      json: Core.documentJson(Core.lotCourses(S.etatsCourses, uuid, Core.horodatage(maintenant))),
+      nb: Object.keys(S.etatsCourses).length,
+    };
   }
 
-  // La coche locale d'un article qu'on PRÉCISE, créée au besoin. Une coche déjà envoyée se
-  // recopie d'abord — quantité, commentaire, enseigne —, pour qu'une précision ajoutée
-  // n'efface pas celles qui étaient parties : c'est elle qui repartira, entière.
-  function ouvrirCocheLocale(uuid) {
-    if (S.cochesCourses[uuid]) return S.cochesCourses[uuid];
-    var envoyee = cocheEnvoyee(uuid);
-    var locale = { quantite: '', commentaire: '' };
-    if (envoyee) {
-      Object.keys(envoyee).forEach(function (k) { if (k !== 'lot') locale[k] = envoyee[k]; });
-    }
-    S.cochesCourses[uuid] = locale;
-    return locale;
+  // Ce qui est parti est marqué, sauf ce qui a encore bougé entre-temps.
+  function marquerCoursesParties(parties) {
+    S.etatsCourses = Core.fusionnerEtats(S.etatsCourses, parties);
+    var attendues = Core.horodatage(new Date(Date.now() + PERDU_APRES));
+    return Store.ecrireMeta('courses_attendues', attendues).then(garderCourses);
   }
 
-  // Les coches du téléphone en une carte, pour les fonctions de `Core` qui en attendent une.
-  function cochesConnues() {
-    return Core.fusionCochesCourses(S.cochesEnvoyees, S.cochesCourses);
-  }
-
-  // Coché à l'écran = coché sur le PC à l'import, envoyé d'ici, OU coché ici. L'union.
-  function estCoche(article) {
-    return !!article.coche || !!cocheVue(article.uuid);
-  }
-
-  /**
-   * La liste à faire : celle du téléphone si elle est la plus récente, celle du PC sinon.
-   * ⚠️ Le choix se fait À L'IMPORT (`chargerFichierCourses`) : un fichier du PC plus
-   * récent que la liste du téléphone l'efface. Ici, il n'y a donc qu'à lire.
-   */
-  function listeAFaire() {
-    return S.listeTel || (S.courses ? S.courses.ephemere : null) || null;
-  }
-
-  // Les « pris » de CETTE liste, et d'aucune autre.
-  function prisDe(uuidListe) {
-    return S.prisCourses.pour === uuidListe ? S.prisCourses.articles : {};
-  }
-
-  function enregistrerEnvoyees() {
-    return Store.ecrireMeta('courses_envoyees', S.cochesEnvoyees).catch(function () {});
-  }
-
-  function enregistrerListeTel() {
-    return Store.ecrireMeta('courses_liste_tel', S.listeTel).catch(function () {});
-  }
-
-  function nbCochesCourses() {
-    return articlesCourses().filter(function (a) {
-      if (S.sourceCourses === 'repas_rapides' && !a.repas_rapide) return false;
-      return estCoche(a);
-    }).length;
-  }
-
-  function enregistrerCoches() {
-    return Store.ecrireMeta('courses_coches', S.cochesCourses).catch(function () {});
-  }
-
-  function enregistrerVoletForce() {
-    return Store.ecrireMeta('courses_volet_force', S.voletForce).catch(function () {});
-  }
-
-  /** Les deux volets de la liste à faire, une fois les bascules locales appliquées. */
-  function voletsAvecBascules(eph) {
-    var surPlace = (eph.volets && eph.volets.sur_place ? eph.volets.sur_place : []).slice();
-    var drive = [];
-    var force = S.voletForce.pour === eph.uuid ? S.voletForce.articles : {};
-    (eph.volets && eph.volets.drive_en_ligne ? eph.volets.drive_en_ligne : []).forEach(
-      function (l) {
-        if (force[l.article_uuid]) surPlace.push(l);
-        else drive.push(l);
-      },
-    );
-    return { sur_place: surPlace, drive_en_ligne: drive };
-  }
-
-  function enregistrerPris() {
-    return Store.ecrireMeta('courses_pris', S.prisCourses).catch(function () {});
+  /** Relié au PC : ce qui a changé entre dans la boîte d'envoi, une fois le calme revenu. */
+  function coursesEnBoite() {
+    if (!S.courses || !S.courses.vivantes || Core.nbEtatsAEnvoyer(S.etatsCourses) === 0) return Promise.resolve();
+    if (document.visibilityState === 'visible' && Date.now() - gesteCoursesLe < CALME_COURSES) return Promise.resolve();
+    var lot = lotCoursesDuMoment();
+    var parties = Core.etatsPartis(S.etatsCourses);
+    // Il redit tout ce que disaient les précédents : un seul attend le réseau.
+    S.boite = S.boite.filter(function (f) { return !f.courses; });
+    return mettreDansLaBoite(lot.nom, lot.json, true).then(function () { return marquerCoursesParties(parties); });
   }
 
   function ecranCourses() {
     if (!S.courses) {
       return (
         '<section class="bloc">' +
-        '<h2 class="titre-bloc">Courses</h2>' +
-        '<p class="explication">Le référentiel des courses n\'est pas encore là. Reçois-le du ' +
-        'PC : <strong>' + ech(Core.NOM_FICHIER_PC) + '</strong>, dans le dossier ' +
-        '« synchronisation cockpit » de Google Drive.</p>' +
-        boutonImportCourses() +
+        '<p class="explication">Tes articles ne sont pas encore là. ' +
+        (S.liaison
+          ? 'Ils arrivent du PC tout seuls.'
+          : 'Reçois-les du PC : <strong>' + ech(Core.NOM_FICHIER_PC) + '</strong>, dans le dossier ' +
+            '« synchronisation cockpit » de Google Drive.') +
+        '</p>' +
+        (S.liaison
+          ? boutonEchanger('Recevoir maintenant')
+          : boutonRecevoirCourses()) +
         '</section>'
       );
     }
-    return (
-      blocEnteteCourses() +
-      (S.vueCourses === 'ephemere' ? vueEphemereTelephone() : vueReferentielCourses())
-    );
-  }
-
-  function boutonImportCourses() {
-    if (S.liaison) return boutonEchanger('Recevoir maintenant');
-    return (
-      '<button type="button" class="bouton bouton-fort" data-action="courses-importer">' +
-      'Recevoir du PC</button>'
-    );
-  }
-
-  function boutonEchanger(libelle) {
-    return (
-      '<button type="button" class="bouton bouton-fort" data-action="echanger"' +
-      (S.echangeManuel ? ' disabled' : '') + '>' +
-      (S.echangeManuel ? 'Échange en cours…' : libelle) + '</button>'
-    );
-  }
-
-  function blocEnteteCourses() {
-    var coches = nbCochesCourses();
-    var locales = Object.keys(S.cochesCourses).length;
-    // Tout ce qui se voit coché ici — reçu du PC, envoyé, ou fait depuis : « Tout décocher »
-    // retire tout depuis le 08-10-2026.
-    var cochees = articlesCourses().filter(estCoche).length;
-    return (
-      '<section class="bloc bloc-courses-entete">' +
-      '<p class="indicateur">Référentiel du ' + ech(Core.horodatageFr(S.courses.genere_le)) +
-      ' · ' + S.courses.articles.length + ' articles</p>' +
-      '<div class="courses-bascule">' +
-      '<button type="button" class="bouton ' + (S.vueCourses === 'referentiel' ? 'bouton-fort' : 'bouton-doux') +
-      '" data-action="courses-vue" data-cible="referentiel">Référentiel</button>' +
-      '<button type="button" class="bouton ' + (S.vueCourses === 'ephemere' ? 'bouton-fort' : 'bouton-doux') +
-      '" data-action="courses-vue" data-cible="ephemere">Liste à faire</button>' +
-      '</div>' +
-      (S.vueCourses === 'referentiel'
-        ? '<div class="courses-bascule">' +
-          '<button type="button" class="bouton ' + (S.sourceCourses === 'complete' ? 'bouton-fort' : 'bouton-doux') +
-          '" data-action="courses-source" data-cible="complete">Liste complète</button>' +
-          '<button type="button" class="bouton ' + (S.sourceCourses === 'repas_rapides' ? 'bouton-fort' : 'bouton-doux') +
-          '" data-action="courses-source" data-cible="repas_rapides">Repas rapides</button>' +
-          '</div>' +
-          '<div class="courses-barre-tel">' +
-          '<p class="indicateur">' + coches + (coches > 1 ? ' articles cochés' : ' article coché') +
-          (locales > 0 ? ' · <strong>' + locales + ' à envoyer</strong>' : '') + '</p>' +
-          // ⚠️⚠️ **« Tout décocher » retire TOUT depuis le 08-10-2026**, coches reçues du PC
-          // comprises (« pourquoi je ne peux pas tout décocher sur le téléphone ? »). Jusque-là
-          // il ne retirait que ce qui avait été fait ici : un envoi était purement additif, et
-          // le téléphone n'avait aucun moyen de dire au PC « décoche ». Il en a un désormais —
-          // `remise_a_zero` dans l'envoi suivant —, et le PC décoche tout avant d'ajouter.
-          // En haut depuis le 24-12-2026 : c'est par là qu'on commence une nouvelle liste.
-          (cochees > 0
-            ? '<button type="button" class="bouton bouton-doux" ' +
-              'data-action="courses-tout-decocher">Tout décocher (' + cochees + ')</button>'
-            : '') +
-          '</div>'
-        : '') +
-      '</section>'
-    );
-  }
-
-  // ---- Sous-vue 1 : le référentiel, cochable ----
-
-  function vueReferentielCourses() {
-    var filtres = {
-      source: S.sourceCourses,
-      requete: S.rechercheCourses,
-      cochesSeulement: S.cochesSeulementCourses,
-      theme: S.themeCourses,
-      enseigne: S.enseigneCourses,
+    var n = cochesCourses().length;
+    var vue = function (cle, libelle) {
+      return '<button type="button" class="courses-vue' + (S.vueCourses === cle ? ' courses-vue-active' : '') +
+        '" data-action="courses-vue" data-cible="' + cle + '" aria-pressed="' + (S.vueCourses === cle) + '">' +
+        libelle + '</button>';
     };
-    var retenus = Core.filtrerCourses(articlesCourses(), filtres);
-    var enseignes = Core.grouperCourses(retenus, S.courses.themes, enseignesCourses());
-    var deplie = enseignes.some(function (e) { return !S.replisCourses['e:' + e.cle]; });
-
     return (
-      '<section class="bloc">' +
-      '<input type="search" class="champ champ-recherche" placeholder="Chercher un article…" ' +
-      'data-action="courses-recherche" value="' + ech(S.rechercheCourses) + '">' +
-      '<div class="courses-filtres-tel">' +
-      '<label class="courses-filtre-case"><input type="checkbox" data-action="courses-coches-seulement"' +
-      (S.cochesSeulementCourses ? ' checked' : '') + '> Cochés seulement</label>' +
-      '<select class="champ" data-action="courses-theme">' +
-      '<option value="">Tous les thèmes</option>' +
-      S.courses.themes.map(function (t) {
-        return '<option value="' + ech(t.libelle) + '"' +
-          (S.themeCourses === t.libelle ? ' selected' : '') + '>' + ech(t.libelle) + '</option>';
-      }).join('') +
-      '</select>' +
-      '</div>' +
-      '<div class="courses-barre-tel">' +
-      '<button type="button" class="bouton bouton-doux" data-action="courses-tout-plier">' +
-      (deplie ? 'Tout replier' : 'Tout déplier') + '</button>' +
-      '<span class="indicateur">' + retenus.length + ' / ' + S.courses.articles.length + '</span>' +
-      '</div>' +
-      '</section>' +
-      (enseignes.length === 0
-        ? '<p class="vide">Aucun article ne correspond.</p>'
-        : enseignes.map(blocEnseigneTel).join('')) +
-      blocEnvoiCoches()
-    );
-  }
-
-  function blocEnseigneTel(enseigne) {
-    var replie = !!S.replisCourses['e:' + enseigne.cle];
-    var coches = 0;
-    enseigne.themes.forEach(function (t) {
-      t.articles.forEach(function (a) { if (estCoche(a)) coches += 1; });
-    });
-    return (
-      '<section class="bloc bloc-enseigne">' +
-      '<button type="button" class="courses-entete-tel" data-action="courses-plier-enseigne" ' +
-      'data-cible="' + ech(enseigne.cle) + '">' +
-      '<span class="courses-chevron-tel">' + (replie ? '▸' : '▾') + '</span>' +
-      '<span class="courses-titre-tel">' + ech(enseigne.libelle) + '</span>' +
-      '<span class="courses-compte-tel">' + (coches > 0 ? '<strong>' + coches + ' ✓</strong> ' : '') +
-      enseigne.total + '</span>' +
-      '</button>' +
-      (replie
+      '<div class="courses-vues">' + vue('articles', 'Mes articles') + vue('liste', 'Ma liste (' + n + ')') + '</div>' +
+      (S.courses.vivantes
         ? ''
-        : enseigne.themes.map(function (t) {
-            var jeton = 't:' + enseigne.cle + '|' + t.theme;
-            var themeReplie = !!S.replisCourses[jeton];
-            return (
-              '<div class="courses-theme-tel">' +
-              '<button type="button" class="courses-entete-theme-tel" ' +
-              'data-action="courses-plier-theme" data-cible="' + ech(jeton) + '">' +
-              '<span class="courses-chevron-tel">' + (themeReplie ? '▸' : '▾') + '</span>' +
-              ech(t.theme) + '<span class="courses-compte-tel">' + t.articles.length + '</span>' +
-              '</button>' +
-              (themeReplie ? '' : t.articles.map(ligneArticleTel).join('')) +
-              '</div>'
-            );
-          }).join('')) +
-      '</section>'
+        : '<p class="explication">Le Cockpit du PC n\'est pas à jour : tes coches restent ici en attendant.</p>') +
+      (S.vueCourses === 'liste' ? vueMaListe(n) : vueMesArticles(n)) +
+      (S.liaison ? '' : blocFichiersCourses())
     );
   }
 
-  function ligneArticleTel(a) {
-    var coche = estCoche(a);
-    var locale = cocheLocale(a.uuid);
-    var vue = cocheVue(a.uuid);
-    var quantite = (vue && vue.quantite) || a.quantite || '';
-    var commentaire = (vue && vue.commentaire) || a.commentaire || '';
-    var enSaisie = S.saisieCourses === a.uuid;
-    // Cochée sur le PC — ou DÉJÀ ENVOYÉE au PC (08-10-2026) — et pas ici depuis : le
-    // téléphone ne peut ni la décocher ni l'enrichir par la case. Elle est donc **inerte**,
-    // plutôt que d'accepter un appui sans effet. « Préciser » reste ouvert.
-    var parLePc = coche && !locale;
-    var envoyee = !locale && !!cocheEnvoyee(a.uuid);
-    var retenue = Core.enseigneRetenue(a, cochesConnues());
-    var detournee = coche && retenue !== a.enseigne_id;
-    var prix = (a.prix || {})[String(retenue)] || '';
-    // ⚠️ **Le volet ne se badge que quand il fait EXCEPTION** (08-09-2026) : sur 264
-    // articles, la plupart suivent leur enseigne, et les marquer tous cacherait justement
-    // celui qu'on veut voir. Même règle que sur le PC.
-    var voletEnseigne = Core.voletDe(enseignesCourses(), a.enseigne_id);
-    var voletArticle = a.volet === 'drive_en_ligne' ? 'drive_en_ligne' : 'sur_place';
-    var voletAPart = voletArticle !== voletEnseigne;
-    var rupture = String(a.indisponible_le || '').trim();
+  // Une seule rangée, et « Tout décocher » à droite : la première coche ne pousse rien sous le doigt.
+  function rangeeCourses(gauche, n) {
+    return '<p class="courses-rangee">' + gauche +
+      (n > 0
+        ? '<button type="button" class="courses-tout" data-action="courses-tout-decocher">Tout décocher</button>'
+        : '') + '</p>';
+  }
+
+  // ---- Mes articles ----
+
+  function vueMesArticles(n) {
     return (
-      '<div class="courses-article-tel' + (coche ? ' coche' : '') + '">' +
-      // Grosse case, cible large : c'est un pouce qui coche, pas une souris.
-      '<button type="button" class="courses-case-tel' + (coche ? ' cochee' : '') +
-      (parLePc ? ' cochee-pc' : '') + '" ' +
-      (parLePc ? 'disabled ' : '') +
-      'data-action="courses-cocher" data-cible="' + ech(a.uuid) + '" ' +
-      'aria-label="' + (envoyee ? 'Déjà envoyée au PC : ' : parLePc ? 'Déjà cochée sur le PC : ' : 'Cocher ') +
-      ech(a.nom) + '">' +
-      (coche ? '✓' : '') + '</button>' +
-      '<div class="courses-corps-tel">' +
-      '<span class="courses-nom-tel">' + ech(a.nom) +
-      (a.repas_rapide ? ' <span class="badge-genre">rapide</span>' : '') +
-      (rupture
-        ? ' <span class="badge-genre badge-rupture">rupture ' +
-          ech(Core.jourFrancaisCourses(rupture)) + '</span>'
-        : '') +
-      (voletAPart
-        ? ' <span class="badge-genre badge-volet">' +
-          (voletArticle === 'drive_en_ligne' ? 'drive' : 'sur place') + '</span>'
-        : '') +
-      '</span>' +
-      (a.enseigne_detail ? '<span class="courses-lieu-tel">' + ech(a.enseigne_detail) + '</span>' : '') +
-      (a.remarque ? '<span class="courses-remarque-tel">' + ech(a.remarque) + '</span>' : '') +
-      (prix ? '<span class="courses-prix-tel">' + ech(prix) + '</span>' : '') +
-      (detournee
-        ? '<span class="badge-genre badge-detour">→ ' +
-          ech(Core.libelleEnseigne(enseignesCourses(), retenue)) + '</span>'
-        : '') +
-      (coche && quantite ? '<span class="courses-quantite-tel">' + ech(quantite) + '</span>' : '') +
-      (coche && commentaire ? '<span class="courses-commentaire-tel">' + ech(commentaire) + '</span>' : '') +
-      (enSaisie
-        ? '<div class="courses-saisie-tel">' +
-          '<input type="text" class="champ" placeholder="Quantité" data-action="courses-quantite" ' +
-          'data-cible="' + ech(a.uuid) + '" value="' + ech(quantite) + '">' +
-          '<input type="text" class="champ" placeholder="Commentaire" data-action="courses-commentaire" ' +
-          'data-cible="' + ech(a.uuid) + '" value="' + ech(commentaire) + '">' +
-          // ⚠️ Le choix d'enseigne POUR CETTE COURSE. Il ne touche pas la fiche de
-          // l'article — c'est la demande du 19-08-2026, et le PC tient la même règle.
-          '<select class="champ" data-action="courses-enseigne" data-cible="' + ech(a.uuid) + '">' +
-          '<option value="">Où : ' +
-          ech(Core.libelleEnseigne(enseignesCourses(), a.enseigne_id)) + '</option>' +
-          enseignesCourses()
-            .filter(function (e) { return e.achetable && e.id !== a.enseigne_id; })
-            .map(function (e) {
-              var choisi = vue && vue.enseigne_id === e.id;
-              return '<option value="' + e.id + '"' + (choisi ? ' selected' : '') + '>plutôt ' +
-                ech(e.libelle) + '</option>';
-            })
-            .join('') +
-          '</select>' +
-          '<button type="button" class="bouton bouton-doux" data-action="courses-fermer-saisie">Fermer</button>' +
-          '</div>'
-        : '') +
-      '</div>' +
-      // ⚠️ **« Préciser » est À DROITE, hors du corps de la ligne.** Sous le nom, il faisait
-      // grandir la ligne de 28 px à la coche — exactement ce que Julien ne veut plus voir
-      // (« je ne veux pas que l'article change sa hauteur quand je clique dessus »). Ici il
-      // se loge dans la hauteur qui existe déjà, tout en gardant une cible que le pouce
-      // atteint. Mesuré : la ligne ne bouge pas d'un pixel.
-      (coche && !enSaisie
-        ? '<button type="button" class="courses-preciser-tel" data-action="courses-preciser" ' +
-          'data-cible="' + ech(a.uuid) + '" aria-label="Préciser ' + ech(a.nom) + '">⋯</button>'
-        : '') +
+      '<input type="search" class="champ champ-recherche" placeholder="Chercher un article" ' +
+      'aria-label="Chercher un article" data-action="courses-recherche" value="' + ech(S.rechercheCourses) + '">' +
+      rangeeCourses('<button type="button" class="filtre courses-rapides' +
+        (S.rapidesCourses ? ' courses-rapides-actif' : '') + '" data-action="courses-rapides" aria-pressed="' +
+        S.rapidesCourses + '">Repas rapides</button>', n) +
+      '<div id="courses-articles">' + magasinsCourses() + '</div>' +
+      '<p class="indicateur">' + S.courses.articles.length + ' articles, reçus du PC le ' +
+      ech(Core.horodatageFr(S.courses.genere_le)) + '</p>'
+    );
+  }
+
+  function magasinsDuMoment() {
+    return Core.grouperCourses(
+      Core.filtrerCourses(articlesCourses(), S.rechercheCourses, S.rapidesCourses),
+      S.courses.themes, S.courses.enseignes,
+    );
+  }
+
+  // Une recherche ouvre tous les magasins : ce qu'on cherche ne doit pas rester plié. Sinon, au premier
+  // passage, seul le premier est ouvert.
+  function magasinOuvert(cle, rang) {
+    if (S.rechercheCourses.trim() !== '') return true;
+    return S.magasinsOuverts ? !!S.magasinsOuverts[cle] : rang === 0;
+  }
+
+  function magasinsCourses() {
+    var magasins = magasinsDuMoment();
+    if (magasins.length === 0) return '<p class="vide">Aucun article ne correspond.</p>';
+    return magasins.map(function (m, rang) {
+      var ouvert = magasinOuvert(m.cle, rang);
+      var coches = 0;
+      m.themes.forEach(function (t) { coches += t.articles.filter(function (a) { return a.coche; }).length; });
+      return (
+        '<section class="courses-magasin">' +
+        '<button type="button" class="courses-magasin-tete" data-action="courses-plier" data-cible="' + ech(m.cle) +
+        '" aria-expanded="' + ouvert + '">' + (ouvert ? '▾ ' : '▸ ') + ech(m.libelle) +
+        '<small>' + (coches > 0 ? coches + (coches === 1 ? ' coché · ' : ' cochés · ') : '') + m.total + '</small></button>' +
+        (ouvert
+          ? m.themes.map(function (t) {
+              return '<h3 class="courses-rayon">' + ech(t.theme) + '</h3><div class="courses-lignes">' +
+                t.articles.map(ligneArticleTel).join('') + '</div>';
+            }).join('')
+          : '') +
+        '</section>'
+      );
+    }).join('');
+  }
+
+  function caseCourse(pleine) {
+    return '<span class="course-case" aria-hidden="true">' + (pleine ? '✓' : '') + '</span>';
+  }
+
+  function texteCourse(nom, quantite, badges, details, prix) {
+    return (
+      '<span class="course-texte"><span class="course-nom"><b>' + ech(nom) + '</b>' +
+      (quantite ? ' <span class="course-quantite">' + ech(quantite) + '</span>' : '') + badges + '</span>' +
+      details.filter(Boolean).map(function (d) { return '<span class="course-detail">' + ech(d) + '</span>'; }).join('') +
+      '</span>' + (prix ? '<span class="course-prix">' + ech(prix) + '</span>' : '')
+    );
+  }
+
+  function badgeCourse(texte, classe) {
+    return ' <span class="badge-genre ' + classe + '">' + ech(texte) + '</span>';
+  }
+
+  function badgeRupture(date) {
+    return date ? badgeCourse('rupture ' + Core.jourFrancaisCourses(date), 'badge-rupture') : '';
+  }
+
+  // ⚠️ La hauteur ne change jamais à la coche (demande du 19-08-2026) : « ⋯ » garde sa place, caché, et la
+  // précision ne s'ouvre que si on la demande.
+  function ligneArticleTel(a) {
+    var enseignes = S.courses.enseignes;
+    var ailleurs = a.coche && a.coche_enseigne_id !== null && a.coche_enseigne_id !== undefined;
+    var volet = a.volet === 'drive_en_ligne' ? 'drive_en_ligne' : 'sur_place';
+    return (
+      '<div class="course' + (a.coche ? ' course-oui' : '') + '">' +
+      '<button type="button" class="course-clic" data-action="courses-cocher" data-cible="' + ech(a.uuid) +
+      '" aria-pressed="' + !!a.coche + '">' + caseCourse(a.coche) +
+      texteCourse(a.nom, a.quantite,
+        (a.repas_rapide ? badgeCourse('rapide', '') : '') +
+        badgeRupture(String(a.indisponible_le || '').trim()) +
+        // Seulement quand il fait exception à son magasin : le marquer partout cacherait l'exception.
+        (volet !== Core.voletDe(enseignes, a.enseigne_id)
+          ? badgeCourse(volet === 'drive_en_ligne' ? 'drive' : 'sur place', 'badge-volet') : '') +
+        (ailleurs ? badgeCourse('→ ' + Core.libelleEnseigne(enseignes, a.coche_enseigne_id), 'badge-detour') : ''),
+        [a.commentaire, a.enseigne_detail, a.remarque],
+        (a.prix || {})[String(ailleurs ? a.coche_enseigne_id : a.enseigne_id)]) +
+      '</button>' +
+      boutonPreciser(a.uuid, a.nom, a.coche) +
+      (a.coche && S.saisieCourses === a.uuid ? saisieCourse(a, false) : '') +
       '</div>'
     );
   }
 
-  function blocEnvoiCoches() {
-    var locales = Object.keys(S.cochesCourses).length;
-    return (
-      '<section class="bloc bloc-envoi">' +
-      // ⚠️ **UN seul bouton d'envoi** (08-10-2026). Il y en avait deux — « Envoyer mes
-      // coches » et « Exporter la liste éphémère » —, qui fabriquaient deux fichiers
-      // différents, et Julien ne savait plus ce qu'il avait envoyé. Celui-ci fait les deux
-      // choses qu'il attend : la liste s'affiche ICI tout de suite, et le PC la refera de
-      // son côté en recevant le fichier.
-      '<h2 class="titre-bloc">Envoyer au PC</h2>' +
-      '<p class="explication">Ta liste s\'affiche tout de suite dans <strong>Liste à faire</strong>. ' +
-      (S.liaison ? 'Le PC la reçoit tout seul. ' : 'Le fichier se télécharge : dépose-le dans le dossier <strong>synchronisation cockpit</strong> ' +
-      'de Google Drive, puis sur le PC, onglet Courses : <strong>Synchroniser</strong>. ') +
-      'Un envoi ajoute ses coches à celles du PC — sauf après un « Tout décocher » fait ici.</p>' +
-      (S.remiseCourses && S.remiseCourses.lots.length === 0
-        ? '<p class="indicateur"><strong>Tout est décoché ici.</strong> Le PC décochera tout ' +
-          'lui aussi à ton prochain envoi.</p>'
-        : '') +
-      '<button type="button" class="bouton bouton-fort" data-action="courses-envoyer"' +
-      (locales === 0 ? ' disabled' : '') + '>' +
-      (locales === 0
-        ? 'Rien de neuf à envoyer'
-        : 'Envoyer au PC (' + locales + (locales === 1 ? ' coche)' : ' coches)')) +
-      '</button>' +
-      (S.dernierLotCourses
-        ? '<p class="indicateur dernier-lot">Dernier fichier : <span class="depot-fichier">' +
-          ech(S.dernierLotCourses.nom) + '</span></p>' +
-          '<button type="button" class="bouton bouton-doux" data-action="courses-retelecharger">' +
-          'Retélécharger ce fichier</button>'
-        : '') +
-      '</section>' +
-      '<section class="bloc">' +
-      '<h2 class="titre-bloc">Recevoir du PC</h2>' +
-      // ⚠️ Le pendant EXACT du bouton du PC « Envoyer vers le téléphone » (08-10-2026) : les
-      // deux noms se répondent, et ce texte nomme l'autre, pour qu'on sache d'où ça part.
-      (S.liaison
-        ? '<p class="explication">Ta liste à faire, tes coches et le référentiel se mettent à ' +
-          'jour tout seuls.</p>'
-        : '<p class="explication">Après <strong>Envoyer vers le téléphone</strong> sur le PC : ta ' +
-          'liste à faire, tes coches et le référentiel se mettent à jour ici. Choisis ' +
-          '<strong>' + ech(Core.NOM_FICHIER_PC) + '</strong> dans le dossier synchronisation cockpit : ' +
-          'c\'est le seul, il est toujours à jour.</p>') +
-      '<p class="indicateur">Dernier fichier reçu : écrit par le PC le ' +
-      ech(Core.horodatageFr(S.courses.genere_le)) + '</p>' +
-      boutonImportCourses() +
-      (S.liaison
-        ? '<button type="button" class="bouton bouton-doux" data-action="courses-importer">' +
-          'Choisir le fichier à la main</button>'
-        : '') +
-      '</section>'
-    );
+  function boutonPreciser(uuid, nom, montre) {
+    return '<button type="button" class="course-geste' + (montre ? '' : ' course-geste-cache') +
+      '" data-action="courses-preciser" data-cible="' + ech(uuid) + '" aria-label="Préciser ' + ech(nom) + '">⋯</button>';
   }
 
-  // ---- Sous-vue 2 : la liste éphémère, celle qu'on tient en magasin ----
-
-  function vueEphemereTelephone() {
-    var eph = listeAFaire();
-    if (!eph) {
-      return (
-        '<p class="vide">Aucune liste à faire. Coche dans le Référentiel, puis ' +
-        '<strong>Envoyer au PC</strong> : elle s\'affiche ici aussitôt.</p>'
-      );
-    }
-    var volets = voletsAvecBascules(eph);
-    var lignes = volets.sur_place.concat(volets.drive_en_ligne);
-    var prisIci = prisDe(eph.uuid);
-    var pris = lignes.filter(function (l) { return prisIci[l.article_uuid]; }).length;
-    var bascules = Object.keys(
-      S.voletForce.pour === eph.uuid ? S.voletForce.articles : {},
-    ).length;
-    // D'où vient la liste qu'on a sous les yeux : c'est la question que Julien se posait.
-    var faiteIci = eph === S.listeTel;
-
-    return (
-      '<section class="bloc">' +
-      '<p class="indicateur">' +
-      (faiteIci ? 'Faite sur ce téléphone le ' : 'Reçue du PC — faite le ') +
-      ech(Core.horodatageFr(eph.genere_le)) +
-      ' · <strong>' + pris + ' / ' + lignes.length + ' pris</strong></p>' +
-      (bascules > 0
-        ? '<p class="explication">' + bascules +
-          (bascules === 1 ? ' article passé' : ' articles passés') +
-          ' du drive au magasin. <strong>Ce choix ne vaut que sur ce téléphone</strong> : ' +
-          (bascules === 1 ? 'le PC garde son enseigne telle quelle.' : 'le PC garde leur enseigne telle quelle.') +
-          '</p>'
-        : '') +
-      '</section>' +
-      voletTelephone('À acheter sur place', volets.sur_place, eph.uuid) +
-      voletTelephone('Drive & en ligne', volets.drive_en_ligne, eph.uuid)
-    );
-  }
-
-  function voletTelephone(titre, lignes, uuidEphemere) {
-    lignes = lignes || [];
-    if (lignes.length === 0) return '';
-    var prisIci = prisDe(uuidEphemere);
-    var pris = lignes.filter(function (l) { return prisIci[l.article_uuid]; }).length;
-    var groupes = [];
-    lignes.forEach(function (l) {
-      var lieu = l.enseigne_detail || l.enseigne_principale || '';
-      var dernier = groupes[groupes.length - 1];
-      if (dernier && dernier.lieu === lieu) dernier.lignes.push(l);
-      else groupes.push({ lieu: lieu, lignes: [l] });
-    });
-    return (
-      '<section class="bloc">' +
-      '<h2 class="titre-bloc">' + ech(titre) +
-      ' <span class="courses-compte-tel">' + pris + ' / ' + lignes.length + '</span></h2>' +
-      groupes.map(function (g) {
-        return (
-          '<p class="courses-lieu-tel courses-lieu-titre">' + ech(g.lieu) + '</p>' +
-          g.lignes.map(function (l) {
-            var estPris = !!prisIci[l.article_uuid];
-            var force =
-              S.voletForce.pour === uuidEphemere && !!S.voletForce.articles[l.article_uuid];
-            // ⚠️ Le bouton de bascule est un FRÈRE de la ligne, jamais un enfant : un
-            // <button> dans un <button> n'est pas du HTML valide, et le clic partirait au
-            // mauvais endroit. D'où l'enveloppe, et la même cible de 34 px que partout.
-            return (
-              '<div class="courses-ligne-tel' + (estPris ? ' pris' : '') + '">' +
-              '<button type="button" class="courses-pris-tel' + (estPris ? ' pris' : '') + '" ' +
-              'data-action="courses-pris" data-cible="' + ech(l.article_uuid) + '">' +
-              '<span class="courses-case-tel' + (estPris ? ' cochee' : '') + '">' +
-              (estPris ? '✓' : '') + '</span>' +
-              '<span class="courses-corps-tel">' +
-              '<span class="courses-nom-tel">' + ech(l.nom) +
-              (force ? ' <span class="badge-genre">passé au magasin</span>' : '') +
-              // ⚠️ **Un déport n'est pas un volet.** L'article est ici parce qu'il est
-              // introuvable là où on le prend d'habitude, pas parce que c'est sa place :
-              // sans cette marque on croirait qu'il s'achète normalement au magasin.
-              (l.indisponible_le
-                ? ' <span class="badge-genre badge-rupture">rupture ' +
-                  ech(Core.jourFrancaisCourses(l.indisponible_le)) + '</span>'
-                : '') +
-              '</span>' +
-              (l.quantite ? '<span class="courses-quantite-tel">' + ech(l.quantite) + '</span>' : '') +
-              (l.prix ? '<span class="courses-prix-tel">' + ech(l.prix) + '</span>' : '') +
-              (l.commentaire ? '<span class="courses-commentaire-tel">' + ech(l.commentaire) + '</span>' : '') +
-              '</span></button>' +
-              (force || titre.indexOf('Drive') === 0
-                ? '<button type="button" class="courses-bascule-tel" ' +
-                  'data-action="courses-basculer-volet" data-cible="' + ech(l.article_uuid) + '" ' +
-                  'aria-label="' + (force ? 'Remettre ' : 'Acheter sur place : ') + ech(l.nom) +
-                  '" title="' + (force ? 'Remettre au drive' : 'Je ne le trouve pas : je l\'achèterai sur place') +
-                  '">' + (force ? '↩' : '🛒') + '</button>'
-                : '') +
-              '</div>'
-            );
-          }).join('')
-        );
-      }).join('') +
-      '</section>'
-    );
-  }
-
-  // ---- Import et fabrication de fichiers ----
-
-  /**
-   * Range un fichier du PC et ses conséquences dans le stockage, sans toucher à l'écran.
-   * Écrit AVANT le rechargement (08-10-2026) — `charger` relit tout depuis le stockage :
-   *  1. les coches envoyées que le PC dit avoir lues s'en vont : il les porte désormais
-   *     lui-même, et c'est lui qui fait foi ;
-   *  2. la liste faite ici cède la place à celle du PC (`Core.listeTelRemplacee`) — c'est
-   *     par là que remontent les modifications faites là-bas ;
-   *  3. une remise à zéro que le PC a LUE se lève : ses coches sont désormais celles du
-   *     téléphone. Pas lue, elle reste — et les coches du PC restent cachées.
-   */
-  function poserCourses(texte, resultat) {
-    var envoyees = Core.oublierEnvoyees(S.cochesEnvoyees, resultat.lots_recus);
-    var bilan = {
-      arrivees: Object.keys(S.cochesEnvoyees).length - Object.keys(envoyees).length,
-      listeRemplacee: Core.listeTelRemplacee(S.listeTel, resultat.genere_le, resultat.lots_recus),
+  /** Quantité, commentaire et magasin, pour cette course seulement : la fiche de l'article ne bouge pas. */
+  function saisieCourse(a, dansLaListe) {
+    var champ = function (action, libelle, valeur) {
+      return '<input type="text" class="champ" placeholder="' + libelle + '" aria-label="' + libelle + ' de ' +
+        ech(a.nom) + '" data-action="' + action + '" data-cible="' + ech(a.uuid) + '" value="' + ech(valeur || '') + '">';
     };
-    var remiseLevee = !!S.remiseCourses && S.remiseCourses.lots.some(function (l) {
-      return resultat.lots_recus.indexOf(l) !== -1;
-    });
-    return Store.enregistrerReferentiel('courses', texte)
-      .then(function () {
-        return remiseLevee ? Store.ecrireMeta('courses_remise', null) : null;
-      })
-      .then(function () { return Store.ecrireMeta('courses_envoyees', envoyees); })
-      .then(function () {
-        return bilan.listeRemplacee ? Store.ecrireMeta('courses_liste_tel', null) : null;
-      })
-      .then(function () { return bilan; });
+    return (
+      '<div class="course-saisie">' +
+      champ('courses-quantite', 'Quantité', a.quantite) +
+      champ('courses-commentaire', 'Commentaire', a.commentaire) +
+      '<select class="champ" data-action="courses-enseigne" data-cible="' + ech(a.uuid) + '" aria-label="Où acheter ' +
+      ech(a.nom) + ' cette fois">' +
+      '<option value="">Où : ' + ech(Core.libelleEnseigne(S.courses.enseignes, a.enseigne_id)) + '</option>' +
+      S.courses.enseignes
+        .filter(function (e) { return e.achetable && e.id !== a.enseigne_id; })
+        .map(function (e) {
+          return '<option value="' + ech(e.id) + '"' + (a.coche_enseigne_id === e.id ? ' selected' : '') + '>plutôt ' +
+            ech(e.libelle) + '</option>';
+        })
+        .join('') +
+      '</select>' +
+      '<div class="course-saisie-boutons">' +
+      (dansLaListe
+        ? '<button type="button" class="bouton bouton-doux" data-action="courses-retirer" data-cible="' + ech(a.uuid) +
+          '">Retirer</button>'
+        : '') +
+      '<button type="button" class="bouton bouton-fort" data-action="courses-fermer-saisie">OK</button></div>' +
+      '</div>'
+    );
+  }
+
+  // ---- Ma liste, celle qu'on tient en magasin ----
+
+  function vueMaListe(n) {
+    var articles = articlesCourses();
+    var pris = articles.filter(function (a) { return a.pris; }).length;
+    var groupes = Core.listeCourses(articles, S.courses.enseignes, S.passesCourses);
+    if (groupes.length === 0) return '<p class="vide">Ta liste est vide. Coche un article : il arrive ici.</p>';
+    var parUuid = {};
+    articles.forEach(function (a) { parUuid[a.uuid] = a; });
+    var passes = Object.keys(S.passesCourses).length;
+    return (
+      rangeeCourses('<span>' + pris + ' sur ' + n + ' pris</span>', n) +
+      (passes > 0
+        ? '<p class="explication">' + passes + (passes === 1 ? ' article passé' : ' articles passés') +
+          ' du drive au magasin, sur ce téléphone seulement.</p>'
+        : '') +
+      groupes.map(function (g) {
+        var prisIci = g.lignes.filter(function (l) { return l.pris; }).length;
+        return (
+          '<h3 class="courses-groupe">' + ech(g.magasin) + ' · ' + g.lieu + ' <small>' + prisIci + ' sur ' +
+          g.lignes.length + '</small></h3><div class="courses-lignes">' +
+          g.lignes.map(function (l) { return ligneListe(l, parUuid[l.uuid]); }).join('') + '</div>'
+        );
+      }).join('')
+    );
+  }
+
+  // ⚠️ « Pris » ne décoche rien : « je le veux » et « je l'ai » sont deux gestes.
+  function ligneListe(l, article) {
+    return (
+      '<div class="course' + (l.pris ? ' course-oui course-prise' : '') + '">' +
+      '<button type="button" class="course-clic" data-action="courses-pris" data-cible="' + ech(l.uuid) +
+      '" aria-pressed="' + l.pris + '">' + caseCourse(l.pris) +
+      texteCourse(l.nom, l.quantite,
+        (l.passe ? badgeCourse('passé au magasin', '') : '') + badgeRupture(l.rupture),
+        [l.commentaire, l.detail, l.remarque], l.prix) +
+      '</button>' +
+      (l.drive
+        ? '<button type="button" class="course-geste" data-action="courses-passer" data-cible="' + ech(l.uuid) +
+          '" aria-label="' + (l.passe ? 'Remettre au drive : ' : 'Acheter sur place : ') + ech(l.nom) + '">' +
+          (l.passe ? '↩' : '🛒') + '</button>'
+        : '') +
+      boutonPreciser(l.uuid, l.nom, true) +
+      (S.saisieCourses === l.uuid ? saisieCourse(article, true) : '') +
+      '</div>'
+    );
+  }
+
+  // ---- Sans liaison : les mêmes échanges, par fichiers ----
+
+  function boutonRecevoirCourses() {
+    return '<button type="button" class="bouton bouton-doux" data-action="courses-importer">Recevoir du PC</button>';
+  }
+
+  function blocFichiersCourses() {
+    var n = Core.nbEtatsAEnvoyer(S.etatsCourses);
+    return (
+      '<section class="bloc">' +
+      '<p class="explication">Ce téléphone n\'est pas relié au PC : tes coches passent par des fichiers, dans le ' +
+      'dossier <strong>synchronisation cockpit</strong> de Google Drive.</p>' +
+      '<button type="button" class="bouton bouton-fort" data-action="courses-envoyer"' +
+      (n === 0 || !S.courses.vivantes ? ' disabled' : '') + '>' +
+      (n === 0 ? 'Rien à envoyer' : 'Envoyer au PC (' + pluriel(n, 'article') + ')') + '</button>' +
+      boutonRecevoirCourses() +
+      (S.dernierLotCourses
+        ? '<button type="button" class="bouton bouton-doux" data-action="courses-retelecharger">' +
+          'Retélécharger le dernier fichier</button>'
+        : '') +
+      '</section>'
+    );
+  }
+
+  // Le fichier est fabriqué et téléchargé DANS le geste : plus tard, le navigateur ne l'autorise plus.
+  function envoyerCoursesParFichier() {
+    var lot = lotCoursesDuMoment();
+    if (!telecharger(lot.nom, lot.json)) {
+      signalerErreur("Le téléchargement n'a pas démarré. Réessaie : rien n'est perdu.");
+      return;
+    }
+    marquerCoursesParties(Core.etatsPartis(S.etatsCourses));
+    S.dernierLotCourses = lot;
+    Store.ecrireMeta('courses_dernier_lot', lot).catch(function () {});
+    S.depot = { genre: 'courses', nom: lot.nom, nb: lot.nb };
+    render();
   }
 
   function chargerFichierCourses(fichier) {
@@ -2313,18 +2087,10 @@
       var actuel = S.courses ? S.courses.genere_le : null;
       var appliquer = function () {
         oublierEmpreinte('courses');
-        poserCourses(texte, resultat)
-          .then(function (bilan) {
-            return charger().then(function () { return bilan; });
-          })
-          .then(function (bilan) {
-            var arrivees = bilan.arrivees;
-            signalerSucces('Reçu du PC — fichier écrit le ' +
-              Core.horodatageFr(resultat.genere_le) + '.' +
-              (arrivees > 0
-                ? ' ' + arrivees + (arrivees === 1 ? ' coche envoyée est bien arrivée.' : ' coches envoyées sont bien arrivées.')
-                : '') +
-              (bilan.listeRemplacee ? ' Liste à faire : celle du PC.' : ''));
+        Store.enregistrerReferentiel('courses', texte)
+          .then(charger)
+          .then(function () {
+            signalerSucces('Reçu du PC : fichier écrit le ' + Core.horodatageFr(resultat.genere_le) + '.');
           })
           .catch(function (e) { signalerErreur(String(e.message || e)); });
       };
@@ -2356,115 +2122,31 @@
     lecteur.readAsText(fichier);
   }
 
-  // Le lot est fabriqué AVANT la confirmation, et téléchargé DANS le geste — patron des
-  // notes, repris tel quel, et pour la même raison : construit après coup, le
-  // téléchargement partait trop tard pour que le navigateur l'autorise encore.
-  function preparerEnvoiCoches() {
-    var locales = Object.keys(S.cochesCourses).length;
-    if (locales === 0) {
-      signaler('Rien de neuf à envoyer.');
-      return;
-    }
-    var maintenant = new Date();
-    var lotUuid = Core.uuid();
-    // ⚠️ **La liste se compose ICI, au moment d'envoyer** (08-10-2026 : « oui, dès
-    // l'envoi »), à partir de tout ce que le téléphone voit coché — le PC à l'import, les
-    // envois précédents, et ce qui part maintenant. Son identifiant voyage dans l'envoi :
-    // le PC fera la sienne sous le même nom, et le téléphone la reconnaîtra au retour.
-    var listeUuid = Core.uuid();
-    var quand = Core.horodatage(maintenant);
-    var liste = Core.buildEphemereTelephone(
-      articlesCourses(), cochesConnues(), S.sourceCourses, listeUuid, quand, enseignesCourses(),
-    );
-    var lignes = liste.volets.sur_place.length + liste.volets.drive_en_ligne.length;
-    // ⚠️ **Remise à zéro en attente** : l'envoi porte alors TOUT ce que le téléphone a coché
-    // depuis (envoyé ou non), pas seulement les nouveautés. Le PC décoche tout, puis coche
-    // exactement cela — deux envois successifs donnent donc le même résultat, dans
-    // n'importe quel ordre de lecture.
-    var remise = !!S.remiseCourses;
-    var aEnvoyer = remise ? cochesConnues() : S.cochesCourses;
-    liste.lot = lotUuid;
-    S.lotCoursesPret = {
-      nom: Core.cochesFilename(lotUuid, maintenant),
-      json: Core.documentJson(
-        Core.buildLotCoches(aEnvoyer, lotUuid, quand, S.sourceCourses, listeUuid, remise),
-      ),
-      nb: locales,
-      lot: lotUuid,
-      liste: liste,
-      lignes: lignes,
+  /**
+   * Au premier passage depuis la version d'avant (v35) : ses coches, ses « pris » et ses « Tout décocher »
+   * deviennent des gestes datés. Les anciennes clés restent en place, sans plus servir.
+   */
+  function reprendreCoursesAvant() {
+    var cles = {
+      coches: {}, envoyees: {}, remise: null, pris: null, liste_tel: null, dernier_lot: null, volet_force: null,
     };
-    // Relié au PC, un appui suffit. La question ne reste que si le PC va tout décocher.
-    if (S.liaison && !remise) {
-      envoyerCochesMaintenant();
-      return;
-    }
-    S.confirmation = {
-      titre: 'Envoyer au PC ?',
-      texte:
-        locales + (locales === 1 ? ' coche part' : ' coches partent') + ' vers le PC' +
-        (S.liaison ? '. ' : ', dans un fichier à déposer dans Google Drive. ') + 'Ta liste à faire (' + lignes +
-        (lignes === 1 ? ' article' : ' articles') + ') s\'affiche tout de suite ici. ' +
-        (remise
-          ? 'Tu as tout décoché ici : le PC va d\'abord TOUT décocher, puis cocher ' +
-            'exactement ta liste.'
-          : "Le PC AJOUTERA ces coches à ce qu'il a déjà — il ne décochera rien."),
-      libelle: 'Envoyer',
-      action: envoyerCochesMaintenant,
-    };
-    render();
-  }
-
-  // ⚠️ **Les coches envoyées ne disparaissent PAS de l'écran** : elles passent de « faites
-  // ici » à « envoyées », restent cochées — inertes, comme celles du PC — et ne repartent
-  // PLUS dans les envois suivants (08-10-2026). Elles s'en vont quand le fichier du PC dit
-  // les avoir lues. Avant, elles restaient locales pour toujours et repartaient avec la
-  // course suivante.
-  function envoyerCochesMaintenant() {
-    var pret = S.lotCoursesPret;
-    S.lotCoursesPret = null;
-    if (!pret) return;
-    // Relié : le fichier est mis à l'abri dans la boîte d'envoi, qui le déposera — tout de
-    // suite, ou au retour du réseau. Il y entre AVANT que les coches ne passent « envoyées ».
-    if (S.liaison) {
-      mettreDansLaBoite(pret.nom, pret.json).catch(function (e) { signalerErreur(String(e.message || e)); });
-    } else if (!telecharger(pret.nom, pret.json)) {
-      signalerErreur("Le téléchargement n'a pas démarré. Réessaie — rien n'est figé.");
-      return;
-    }
-    Object.keys(S.cochesCourses).forEach(function (u) {
-      var envoyee = {};
-      var c = S.cochesCourses[u] || {};
-      Object.keys(c).forEach(function (k) { envoyee[k] = c[k]; });
-      envoyee.lot = pret.lot;
-      S.cochesEnvoyees[u] = envoyee;
+    return Promise.all(Object.keys(cles).map(function (c) {
+      return Store.lireMeta('courses_' + c, cles[c]).then(function (v) { cles[c] = v || cles[c]; });
+    })).then(function () {
+      var liste = cles.liste_tel || S.courses.ephemere;
+      var deCetteListe = function (m) { return (liste && m && m.pour === liste.uuid && m.articles) || {}; };
+      var parti = null;
+      try {
+        parti = new Date(JSON.parse(cles.dernier_lot.json).genere_le.replace(' ', 'T')).toISOString();
+      } catch (e) { parti = null; }
+      S.etatsCourses = Core.etatsDepuisAvant(S.courses.articles, {
+        coches: cles.coches, envoyees: cles.envoyees, envoyees_le: parti,
+        remise: !!cles.remise, remise_le: cles.remise && (cles.remise.lots || []).length > 0 ? parti : null,
+        pris: deCetteListe(cles.pris),
+      });
+      S.passesCourses = deCetteListe(cles.volet_force);
+      return Store.ecrireMeta('courses_etats', S.etatsCourses).then(garderPasses);
     });
-    S.cochesCourses = {};
-    S.saisieCourses = null;
-    S.listeTel = pret.liste;
-    // Une liste neuve : ses « pris » partent de zéro, et ceux d'avant ne la touchent pas.
-    S.prisCourses = { pour: pret.liste.uuid, articles: {} };
-    // La remise est PARTIE avec cet envoi : on retient lequel, pour la lever quand le PC
-    // dira l'avoir lu. D'ici là, elle reste — et repart avec les envois suivants.
-    if (S.remiseCourses) {
-      S.remiseCourses.lots.push(pret.lot);
-      enregistrerRemise();
-    }
-    enregistrerCoches();
-    enregistrerEnvoyees();
-    enregistrerListeTel();
-    enregistrerPris();
-    S.dernierLotCourses = { nom: pret.nom, json: pret.json, nb: pret.nb };
-    Store.ecrireMeta('courses_dernier_lot', S.dernierLotCourses).catch(function () {});
-    S.vueCourses = 'ephemere';
-    if (S.liaison) {
-      signalerSucces(pret.nb + (pret.nb === 1 ? ' coche part' : ' coches partent') + ' vers le PC.');
-      window.scrollTo(0, 0);
-      echanger();
-      return;
-    }
-    S.depot = { genre: 'courses', nom: pret.nom, nb: pret.nb };
-    render();
   }
 
 
@@ -4127,7 +3809,8 @@
       return echangeEnCours;
     }
     encoreUn = false;
-    echangeEnCours = viderBoite()
+    echangeEnCours = coursesEnBoite()
+      .then(viderBoite)
       .then(envoyerNotes)
       .then(recevoir)
       .then(function () {
@@ -4170,8 +3853,8 @@
       });
   }
 
-  function mettreDansLaBoite(nom, json) {
-    S.boite.push({ nom: nom, json: json });
+  function mettreDansLaBoite(nom, json, courses) {
+    S.boite.push(courses ? { nom: nom, json: json, courses: true } : { nom: nom, json: json });
     return Store.ecrireMeta('boite_envoi', S.boite);
   }
 
@@ -4383,11 +4066,7 @@
     genres
       .reduce(function (suite, genre) {
         return suite
-          .then(function () {
-            return genre === 'courses'
-              ? poserCourses(recu[genre].texte, Core.parseCourses(recu[genre].texte))
-              : Store.enregistrerReferentiel(genre, recu[genre].texte);
-          })
+          .then(function () { return Store.enregistrerReferentiel(genre, recu[genre].texte); })
           .then(function () { S.empreintes[genre] = recu[genre].empreinte; });
       }, Promise.resolve())
       .then(function () { return Store.ecrireMeta('empreintes', S.empreintes); })
@@ -4528,13 +4207,9 @@
       Store.lireReferentiel('backlogs'),
       Store.lireDernierLot(),
       Store.lireReferentiel('courses'),
-      Store.lireMeta('courses_coches', {}),
-      Store.lireMeta('courses_pris', {}),
+      Store.lireMeta('courses_etats', null),
+      Store.lireMeta('courses_passes', {}),
       Store.lireMeta('courses_dernier_lot', null),
-      Store.lireMeta('courses_volet_force', { pour: '', articles: {} }),
-      Store.lireMeta('courses_envoyees', {}),
-      Store.lireMeta('courses_liste_tel', null),
-      Store.lireMeta('courses_remise', null),
       Store.lireMeta('liaison', null),
       Store.lireMeta('echange', {}),
       Store.lireMeta('empreintes', {}),
@@ -4546,11 +4221,13 @@
     }).then(function (r) {
       // Relus une seule fois, à l'ouverture : ensuite, c'est l'état en mémoire qui est juste.
       if (!S.pret) {
-        S.liaison = r[12];
-        S.echange = r[13] || {};
-        S.empreintes = r[14] || {};
-        S.boite = r[15] || [];
-        S.backlogProjet = r[16];
+        S.etatsCourses = r[5] || {};
+        S.passesCourses = r[6] || {};
+        S.liaison = r[8];
+        S.echange = r[9] || {};
+        S.empreintes = r[10] || {};
+        S.boite = r[11] || [];
+        S.backlogProjet = r[12];
       }
       if (r[3]) S.dernierLot = r[3];
       var projets = r[1] ? Core.parseReferentiel(r[1]) : null;
@@ -4566,41 +4243,11 @@
       }
       var courses = r[4] ? Core.parseCourses(r[4]) : null;
       if (courses && courses.ok) S.courses = courses;
-      S.cochesCourses = r[5] || {};
-      // L'ancienne forme (une carte à plat, sans liste) est abandonnée : c'est précisément
-      // elle qui gardait les « pris » d'une course à l'autre.
-      S.prisCourses = r[6] && r[6].articles ? r[6] : { pour: '', articles: {} };
       if (r[7]) S.dernierLotCourses = r[7];
-      if (r[8] && r[8].articles) S.voletForce = r[8];
-      S.cochesEnvoyees = r[9] || {};
-      S.listeTel = r[10] && r[10].volets ? r[10] : null;
-      S.remiseCourses = r[11] && Array.isArray(r[11].lots) ? r[11] : null;
-      // Une coche locale qui vise un article disparu du référentiel est retirée : sans
-      // cela, elle repartirait dans chaque lot pour être ignorée à chaque fois.
-      if (S.courses) {
-        var connus = {};
-        S.courses.articles.forEach(function (a) { connus[a.uuid] = 1; });
-        var nettoyee = {};
-        var perdue = false;
-        Object.keys(S.cochesCourses).forEach(function (u) {
-          if (connus[u]) nettoyee[u] = S.cochesCourses[u];
-          else perdue = true;
-        });
-        if (perdue) {
-          S.cochesCourses = nettoyee;
-          Store.ecrireMeta('courses_coches', nettoyee).catch(function () {});
-        }
-        var envoyeesConnues = {};
-        var envoyeePerdue = false;
-        Object.keys(S.cochesEnvoyees).forEach(function (u) {
-          if (connus[u]) envoyeesConnues[u] = S.cochesEnvoyees[u];
-          else envoyeePerdue = true;
-        });
-        if (envoyeePerdue) {
-          S.cochesEnvoyees = envoyeesConnues;
-          Store.ecrireMeta('courses_envoyees', envoyeesConnues).catch(function () {});
-        }
-      }
+      if (!S.courses) return null;
+      // Ce que le fichier du PC montre désormais s'oublie ici.
+      return r[5] === null ? reprendreCoursesAvant() : garderCourses().then(oublierPasses);
+    }).then(function () {
       render();
       // La notification « X à envoyer » suit l'état réel de la file (avenant A8).
       mettreAJourNotificationEnvoi();
@@ -4849,121 +4496,62 @@
       S.lotPret = null; // un lot préparé mais non confirmé ne doit rien laisser derrière lui
       render();
 
-    // ---- Courses (18-08-2026) ----
+    // ---- Courses ----
     } else if (action === 'courses-vue') {
       S.vueCourses = el.dataset.cible;
+      S.saisieCourses = null;
       render();
       window.scrollTo(0, 0);
-    } else if (action === 'courses-source') {
-      S.sourceCourses = el.dataset.cible;
+    } else if (action === 'courses-rapides') {
+      S.rapidesCourses = !S.rapidesCourses;
       render();
-    } else if (action === 'courses-tout-plier') {
-      var groupes = Core.grouperCourses(
-        Core.filtrerCourses(S.courses.articles, { source: S.sourceCourses }),
-        S.courses.themes,
-        enseignesCourses(),
-      );
-      var ouvert = groupes.some(function (g) { return !S.replisCourses['e:' + g.cle]; });
-      // ⚠️ Comme sur le PC : ce bouton n'agit QUE sur les enseignes. Les thèmes repliés à
-      // l'intérieur le restent — déplier quatorze thèmes de huit enseignes d'un coup
-      // rendrait la liste illisible, et sur un téléphone plus encore.
-      groupes.forEach(function (g) {
-        if (ouvert) S.replisCourses['e:' + g.cle] = true;
-        else delete S.replisCourses['e:' + g.cle];
-      });
+    } else if (action === 'courses-plier') {
+      // Ce qu'on voit ouvert le reste : le premier l'était peut-être sans qu'on l'ait demandé.
+      var ouverts = {};
+      magasinsDuMoment().forEach(function (m, rang) { ouverts[m.cle] = magasinOuvert(m.cle, rang); });
+      ouverts[el.dataset.cible] = !ouverts[el.dataset.cible];
+      S.magasinsOuverts = Object.assign({}, S.magasinsOuverts, ouverts);
       render();
-    } else if (action === 'courses-plier-enseigne') {
-      var cleE = 'e:' + el.dataset.cible;
-      if (S.replisCourses[cleE]) delete S.replisCourses[cleE];
-      else S.replisCourses[cleE] = true;
+    } else if (action === 'courses-cocher' || action === 'courses-pris') {
+      var visee = articlesCourses().filter(function (a) { return a.uuid === el.dataset.cible; })[0];
+      if (!visee) return;
+      changerCourses([visee.uuid], action === 'courses-pris' ? { pris: !visee.pris } : { coche: !visee.coche });
       render();
-    } else if (action === 'courses-plier-theme') {
-      var cleT = el.dataset.cible;
-      if (S.replisCourses[cleT]) delete S.replisCourses[cleT];
-      else S.replisCourses[cleT] = true;
-      render();
-    } else if (action === 'courses-cocher') {
-      var uuidA = el.dataset.cible;
-      var articleC = articlesCourses().filter(function (a) { return a.uuid === uuidA; })[0];
-      if (!articleC) return;
-      // ⚠️ **Cocher n'ouvre PLUS la saisie** (demande du 19-08-2026, PC et téléphone :
-      // « je ne veux pas que l'article change sa hauteur quand je clique dessus »). La ligne
-      // garde sa taille, et tout ce qui est en dessous reste où le pouce l'avait vu. La
-      // précision se demande, par le bouton « Préciser » qui apparaît une fois coché.
-      if (S.cochesCourses[uuidA]) {
-        // Décocher ici retire la coche LOCALE, et rien d'autre : si le PC l'avait déjà
-        // cochée, elle reste cochée là-bas. Décocher est un geste du PC (§8.2).
-        delete S.cochesCourses[uuidA];
-        S.saisieCourses = null;
-      } else if (articleC.coche || cocheEnvoyee(uuidA)) {
-        // Déjà cochée par le PC — ou déjà envoyée au PC —, et pas ici depuis : il n'y a
-        // rien à cocher ni à décocher. La case est d'ailleurs inerte à l'écran — un appui
-        // n'a aucune raison de faire quoi que ce soit, et surtout pas d'ouvrir un formulaire.
-        return;
-      } else {
-        S.cochesCourses[uuidA] = { quantite: '', commentaire: '' };
-      }
-      enregistrerCoches();
+    } else if (action === 'courses-retirer') {
+      S.saisieCourses = null;
+      changerCourses([el.dataset.cible], { coche: false });
       render();
     } else if (action === 'courses-preciser') {
       S.saisieCourses = S.saisieCourses === el.dataset.cible ? null : el.dataset.cible;
       render();
+      var saisie = racine().querySelector('.course-saisie');
+      if (saisie) saisie.scrollIntoView({ block: 'nearest' });
     } else if (action === 'courses-fermer-saisie') {
       S.saisieCourses = null;
       render();
-    } else if (action === 'courses-basculer-volet') {
-      var uuidB = el.dataset.cible;
-      var ephB = listeAFaire();
-      if (!ephB) return;
-      // Une liste neuve efface les bascules de l'ancienne : elles portaient sur d'autres
-      // lignes, et les rejouer à l'aveugle n'aurait aucun sens.
-      if (S.voletForce.pour !== ephB.uuid) S.voletForce = { pour: ephB.uuid, articles: {} };
-      if (S.voletForce.articles[uuidB]) delete S.voletForce.articles[uuidB];
-      else S.voletForce.articles[uuidB] = true;
-      enregistrerVoletForce();
-      render();
-    } else if (action === 'courses-pris') {
-      var uuidP = el.dataset.cible;
-      var listeP = listeAFaire();
-      if (!listeP) return;
-      // Les « pris » appartiennent à UNE liste : une autre repart de zéro.
-      if (S.prisCourses.pour !== listeP.uuid) S.prisCourses = { pour: listeP.uuid, articles: {} };
-      if (S.prisCourses.articles[uuidP]) delete S.prisCourses.articles[uuidP];
-      else S.prisCourses.articles[uuidP] = true;
-      enregistrerPris();
+    } else if (action === 'courses-passer') {
+      if (S.passesCourses[el.dataset.cible]) delete S.passesCourses[el.dataset.cible];
+      else S.passesCourses[el.dataset.cible] = true;
+      garderPasses();
       render();
     } else if (action === 'courses-tout-decocher') {
-      // TOUT ce qui se voit coché — reçu du PC, envoyé, ou fait ici (08-10-2026).
-      var combien = articlesCourses().filter(estCoche).length;
+      var combien = cochesCourses().length;
       if (combien === 0) return;
       S.confirmation = {
         titre: 'Tout décocher ?',
-        texte:
-          combien + (combien === 1 ? ' article coché sera décoché' : ' articles cochés seront décochés') +
-          ' ici, avec leurs quantités, commentaires et enseignes. Le PC décochera tout lui aussi ' +
-          'à ton prochain « Envoyer au PC », avant d\'ajouter tes nouvelles coches. ' +
-          'La liste à faire, elle, ne bouge pas.',
+        texte: pluriel(combien, 'article') + (combien === 1 ? ' quitte' : ' quittent') +
+          ' ta liste, ici et sur le PC, avec les quantités et les commentaires.',
         libelle: 'Tout décocher',
         action: function () {
-          S.cochesCourses = {};
-          S.cochesEnvoyees = {};
           S.saisieCourses = null;
-          // Une remise NEUVE : l'envoi qui la portera n'existe pas encore. Une remise
-          // précédente déjà partie est remplacée — la nouvelle repartira avec l'état d'ici.
-          S.remiseCourses = { lots: [] };
-          enregistrerCoches();
-          enregistrerEnvoyees();
-          enregistrerRemise();
-          signaler(combien + (combien === 1 ? ' article décoché.' : ' articles décochés.'));
+          changerCourses(cochesCourses().map(function (a) { return a.uuid; }), { coche: false });
+          signaler(pluriel(combien, 'article') + (combien === 1 ? ' décoché.' : ' décochés.'));
           render();
         },
       };
       render();
     } else if (action === 'courses-envoyer') {
-      preparerEnvoiCoches();
-    } else if (action === 'courses-enseigne') {
-      // (traité par l'écouteur `change` : une liste déroulante n'est pas un clic)
-      return;
+      envoyerCoursesParFichier();
     } else if (action === 'courses-importer') {
       document.getElementById('fichier-courses').click();
     } else if (action === 'courses-retelecharger') {
@@ -5091,7 +4679,10 @@
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible') {
         // L'appli peut être ouverte deux fois (l'icône et Chrome) : l'autre a pu écrire.
-        if (S.pret) relireNotes().then(suivreNoteOuverte).then(listeBientot).catch(function () {}).then(echanger);
+        if (S.pret) {
+          relireNotes().then(suivreNoteOuverte).then(listeBientot).catch(function () {})
+            .then(garderCourses).then(coursesBientot).then(echanger);
+        }
       } else {
         // L'application passe derrière : le téléphone peut la fermer sans prévenir.
         mettreALAbri().then(echanger);
@@ -5147,20 +4738,9 @@
         S.feuille.famille = champ.value === '+' ? '' : champ.value;
         render();
         if (S.feuille.familleNeuve) document.getElementById('colonne-famille').focus();
-      } else if (quoi === 'courses-coches-seulement') {
-        S.cochesSeulementCourses = champ.checked;
-        render();
-      } else if (quoi === 'courses-theme') {
-        S.themeCourses = champ.value;
-        render();
       } else if (quoi === 'courses-enseigne') {
-        // ⚠️ L'enseigne de la coche vit dans la coche LOCALE, à côté de la quantité. Elle
-        // ne modifie jamais l'article de l'instantané : le PC gardera son enseigne par
-        // défaut, exactement comme la demande le veut.
-        var uuidE = champ.dataset.cible;
-        ouvrirCocheLocale(uuidE);
-        S.cochesCourses[uuidE].enseigne_id = champ.value === '' ? null : Number(champ.value);
-        enregistrerCoches();
+        champ.blur();
+        changerCourses([champ.dataset.cible], { enseigne_id: champ.value === '' ? null : Number(champ.value) });
         render();
       }
     });
@@ -5217,32 +4797,24 @@
         champ.classList.toggle('saisie-riche-vide', lu === '');
         return;
       }
-      // Champs des Courses (18-08-2026) : même règle — l'état suit la frappe, SANS
-      // re-rendu. La recherche est la seule à re-rendre, et seulement quand la frappe
-      // s'arrête : sinon la liste des 264 articles se recomposerait à chaque touche.
+      // Champs des Courses : même règle, l'état suit la frappe SANS redessiner. La recherche ne recompose
+      // que la liste, et seulement quand la frappe s'arrête.
       var actionChamp = champ.dataset && champ.dataset.action;
       if (actionChamp === 'courses-recherche') {
         S.rechercheCourses = champ.value;
         if (S.minuteurRecherche) clearTimeout(S.minuteurRecherche);
         S.minuteurRecherche = setTimeout(function () {
           S.minuteurRecherche = null;
-          render();
-          // Le champ est reconstruit par le rendu : on lui rend le focus et le curseur en
-          // fin de texte, sans quoi la frappe suivante partirait dans le vide.
-          var neuf = racine().querySelector('[data-action="courses-recherche"]');
-          if (neuf) {
-            neuf.focus();
-            neuf.setSelectionRange(neuf.value.length, neuf.value.length);
-          }
+          var liste = document.getElementById('courses-articles');
+          if (liste) liste.innerHTML = magasinsCourses();
         }, 250);
         return;
       }
       if (actionChamp === 'courses-quantite' || actionChamp === 'courses-commentaire') {
-        var uuidS = champ.dataset.cible;
-        ouvrirCocheLocale(uuidS);
-        S.cochesCourses[uuidS][actionChamp === 'courses-quantite' ? 'quantite' : 'commentaire'] =
-          champ.value;
-        enregistrerCoches();
+        var precision = {};
+        precision[actionChamp === 'courses-quantite' ? 'quantite' : 'commentaire'] = champ.value;
+        changerCourses([champ.dataset.cible], precision);
+        rafraichirEtat();
         return;
       }
       // Champs de la fiche Ticket/Idée (data-champ) : l'état suit la frappe, SANS re-rendu

@@ -1155,7 +1155,7 @@
         vrai(!Core.noteVide('• a'));
       });
 
-      // ---- Courses (SPEC du 18-08-2026, remaniée le 19-08) ----
+      // ---- Courses ----
 
       // Les enseignes ne sont plus une liste en dur : elles viennent de courses.json.
       var ENS = [
@@ -1251,66 +1251,20 @@
         egal(r.enseignes, []);
       });
 
-      test('le volet vient de la LIGNE de l\'enseigne, plus d\'une règle en dur', function () {
+      test('le volet vient du magasin choisi, puis de la rupture, puis de l\'article', function () {
+        // ⚠️ Jumeau exact de `volet_de_la_ligne` (Rust) et de `voletDeLaLigne` (PC).
         egal(Core.voletDe(ENS, 1), 'drive_en_ligne');
-        egal(Core.voletDe(ENS, 3), 'sur_place');
-        // ⚠️ Écomiam est une livraison et reste « sur place » — mais c'est désormais une
-        // PROPRIÉTÉ DE LA LIGNE, que Julien bascule d'un clic au lieu d'attendre une tranche.
         egal(Core.voletDe(ENS, 7), 'sur_place');
-        // Une enseigne inconnue ne fait pas tomber : elle retombe sur « sur place ».
         egal(Core.voletDe(ENS, 999), 'sur_place');
         egal(Core.voletDe(ENS, null), 'sur_place');
-      });
-
-      test('voletCourse : trois règles, et leur ORDRE est le contrat', function () {
-        // ⚠️ Jumeau exact de `volet_de_la_ligne` (Rust) et de `voletDeLaLigne` (PC). Les
-        // trois doivent répondre pareil : le PC relit ce que le téléphone a écrit.
-        var normal = ART('epinards', 2, 'SURGELÉS');
-        egal(Core.voletCourse(normal, ENS, {}), 'drive_en_ligne', '3. le volet de l\'article');
-
-        // 3. Le volet appartient à l'article : une même enseigne porte les DEUX.
-        var clickAndCollect = ART('cafe', 3, 'ÉPICERIE', { volet: 'drive_en_ligne' });
-        egal(Core.voletCourse(clickAndCollect, ENS, {}), 'drive_en_ligne', 'Biocoop au drive');
-        var enRayon = ART('pain de mie', 1, 'ÉPICERIE', { volet: 'sur_place' });
-        egal(Core.voletCourse(enRayon, ENS, {}), 'sur_place', 'Super U en rayon');
-
-        // 2. Une rupture constatée déporte sur place, sans toucher l'article.
-        var rupture = ART('avocat', 2, 'SURGELÉS', { indisponible_le: '2026-09-08' });
-        egal(Core.voletCourse(rupture, ENS, {}), 'sur_place');
-        egal(rupture.enseigne_id, 2, 'son enseigne est INTACTE');
-        egal(rupture.volet, 'drive_en_ligne', 'son volet de référence aussi');
-        vrai(Core.estDeporte(rupture, {}));
-
-        // 1. Un lieu choisi pour cette course prime sur tout le reste.
-        egal(Core.voletCourse(rupture, ENS, { 'u-avocat': { enseigne_id: 6 } }), 'sur_place');
-        vrai(!Core.estDeporte(rupture, { 'u-avocat': { enseigne_id: 6 } }), 'le déport n\'a pas eu lieu');
-        egal(Core.voletCourse(enRayon, ENS, { 'u-pain de mie': { enseigne_id: 1 } }), 'drive_en_ligne',
-          'le lieu choisi décide, même contre le volet de l\'article');
-
-        // Un volet illisible retombe sur le défaut, jamais au hasard.
-        egal(Core.voletCourse(ART('mystere', 2, 'FRAIS', { volet: 'drive' }), ENS, {}), 'sur_place');
-      });
-
-      test('une éphémère du téléphone marque le déport, et lui seul', function () {
-        var articles = [
-          ART('avocat', 2, 'SURGELÉS', { coche: true, indisponible_le: '2026-09-08' }),
-          ART('epinards', 2, 'SURGELÉS', { coche: true }),
-        ];
-        var doc = Core.buildEphemereTelephone(articles, {}, 'complete', 'x', '2026-09-08 10:00:00', ENS);
-        egal(doc.volets.sur_place.length, 1);
-        egal(doc.volets.sur_place[0].nom, 'avocat');
-        egal(doc.volets.sur_place[0].enseigne_principale, 'Picard', 'enseigne d\'origine intacte');
-        egal(doc.volets.sur_place[0].indisponible_le, '2026-09-08');
-        egal(doc.volets.drive_en_ligne[0].nom, 'epinards');
-        egal(doc.volets.drive_en_ligne[0].indisponible_le, '', 'rien à signaler');
-
-        // Coché « plutôt au marché » : Julien a déjà décidé, la marque de déport n'a plus
-        // rien à dire — et écrire « rupture » sur une ligne du marché serait faux.
-        var choisi = Core.buildEphemereTelephone(
-          articles, { 'u-avocat': { enseigne_id: 6 } }, 'complete', 'x', '2026-09-08 10:00:00', ENS,
-        );
-        egal(choisi.volets.sur_place[0].enseigne_principale, 'Marché');
-        egal(choisi.volets.sur_place[0].indisponible_le, '');
+        var volet = function (enseigne, options) { return Core.voletCourse(ART('x', enseigne, 'FRAIS', options), ENS); };
+        egal(volet(2, {}), 'drive_en_ligne', '3. celui de l\'article');
+        egal(volet(3, { volet: 'drive_en_ligne' }), 'drive_en_ligne', 'Biocoop au drive');
+        egal(volet(1, { volet: 'sur_place' }), 'sur_place', 'Super U en rayon');
+        egal(volet(2, { indisponible_le: '2026-09-08' }), 'sur_place', '2. la rupture envoie sur place');
+        egal(volet(1, { volet: 'sur_place', indisponible_le: '2026-09-08', coche_enseigne_id: 2 }), 'drive_en_ligne', '1. le magasin choisi décide seul');
+        egal(volet(2, { coche_enseigne_id: 6 }), 'sur_place');
+        egal(volet(2, { volet: 'drive' }), 'sur_place', 'un volet illisible retombe sur le défaut');
       });
 
       test('jourFrancaisCourses tolère une entrée mal formée', function () {
@@ -1323,198 +1277,194 @@
 
       test('libelleEnseigne nomme, et dit quand il ne sait pas', function () {
         egal(Core.libelleEnseigne(ENS, 2), 'Picard');
-        egal(Core.libelleEnseigne(ENS, null), 'Sans enseigne');
-        egal(Core.libelleEnseigne(ENS, 999), 'Sans enseigne');
-      });
-
-      test('enseigneRetenue : la coche prime, sans toucher l\'article', function () {
-        var a = ART('pain', 5, 'CÉRÉALES', { coche: true });
-        egal(Core.enseigneRetenue(a, {}), 5, 'sans choix, celle de l\'article');
-        egal(Core.enseigneRetenue(a, { 'u-pain': { enseigne_id: 6 } }), 6, 'le choix local prime');
-        egal(a.enseigne_id, 5, 'et l\'article n\'a PAS bougé');
+        egal(Core.libelleEnseigne(ENS, null), 'Sans magasin');
+        egal(Core.libelleEnseigne(ENS, 999), 'Sans magasin');
       });
 
       test('grouperCourses range dans l\'ordre de la base, pas de l\'alphabet', function () {
         var groupes = Core.grouperCourses(
-          [ART('a', 3, 'FRAIS'), ART('b', 1, 'SURGELÉS'), ART('c', 1, 'FRAIS')],
+          [ART('a', 3, 'FRAIS'), ART('b', 1, 'SURGELÉS'), ART('c', 1, 'FRAIS'), ART('d', undefined, 'FRAIS')],
           [{ libelle: 'FRAIS', ordre: 1 }, { libelle: 'SURGELÉS', ordre: 2 }],
           ENS,
         );
-        egal(groupes.map(function (g) { return g.libelle; }), ['Super U', 'Biocoop']);
+        egal(groupes.map(function (g) { return g.libelle; }), ['Super U', 'Biocoop', 'Sans magasin']);
         egal(groupes[0].themes.map(function (t) { return t.theme; }), ['FRAIS', 'SURGELÉS']);
         egal(groupes[0].total, 2);
-        egal(groupes[0].volet, 'drive_en_ligne');
       });
 
-      test('filtrerCourses replie les accents et exige TOUS les mots', function () {
-        var liste = [ART('Poivron rouge bio', 2, 'SURGELÉS'), ART('Épinards', 2, 'SURGELÉS')];
-        egal(Core.filtrerCourses(liste, { requete: 'poivron' }).length, 1);
-        egal(Core.filtrerCourses(liste, { requete: 'epinards' }).length, 1, 'accents repliés');
-        egal(Core.filtrerCourses(liste, { requete: 'poivron bio' }).length, 1, 'deux mots = ET');
-        egal(Core.filtrerCourses(liste, { requete: 'poivron vert' }).length, 0);
-      });
-
-      test('filtrerCourses filtre par IDENTIFIANT d\'enseigne', function () {
-        var liste = [ART('a', 1, 'FRAIS'), ART('b', 3, 'FRAIS')];
-        egal(Core.filtrerCourses(liste, { enseigne: 1 }).length, 1);
-        egal(Core.filtrerCourses(liste, { enseigne: 3 })[0].nom, 'b');
-      });
-
-      test('filtrerCourses : la liste « repas rapides » ne garde que le drapeau', function () {
-        var liste = [ART('a', 1, 'FRAIS', { rapide: true }), ART('b', 1, 'FRAIS')];
-        egal(Core.filtrerCourses(liste, { source: 'repas_rapides' }).length, 1);
-        egal(Core.filtrerCourses(liste, { source: 'complete' }).length, 2);
+      test('filtrerCourses : tous les mots, sans accents, dans les mêmes champs que le PC', function () {
+        var fiche = ART('Épinards', 2, 'SURGELÉS', { rapide: true, remarque: 'en branches', notes: 'pas hachés', prix: { 2: '3,20 €' } });
+        fiche.famille = 'Alimentaire';
+        fiche.achat = 'Picard livraison';
+        var liste = [fiche, ART('Poivron rouge bio', 2, 'FRAIS')];
+        var trouves = function (requete, rapides) { return Core.filtrerCourses(liste, requete, rapides).map(function (a) { return a.nom; }); };
+        egal(trouves('EPINARDS'), ['Épinards']);
+        egal(trouves('poivron bio'), ['Poivron rouge bio'], 'deux mots = ET');
+        egal(trouves('poivron vert'), []);
+        ['surgeles', 'alimentaire', 'livraison', 'branches', 'haches'].forEach(function (mot) { egal(trouves(mot), ['Épinards'], mot); });
+        egal(trouves('3,20'), [], 'les prix ne se cherchent pas');
+        egal(trouves('', false).length, 2);
+        egal(trouves('', true), ['Épinards'], 'Repas rapides');
+        egal(trouves('poivron', true), []);
       });
 
       test('le nom de l\'envoi au PC est celui du Rust, à la lettre (08-10-2026)', function () {
         // Même témoin que `le_prefixe_exige_son_espace` côté Rust : même seconde, même
-        // uuid, même nom. Le sens est dans le nom, sans accent.
+        // uuid, même nom. Le relais n'accepte que celui-là.
         egal(
           Core.cochesFilename('58b378e9-7192-4d4b-b302-a7e4beca9323', new Date(2026, 9, 8, 16, 14, 2)),
           'courses - du telephone vers le PC - 2026-10-08 16h14m02 58b378.json',
         );
         egal(Core.NOM_FICHIER_PC, 'courses - du PC vers le telephone.json');
-        // Il n'y a plus d'export de liste depuis le téléphone : un seul fichier part.
-        egal(typeof Core.ephemereFilename, 'undefined');
       });
 
-      test('un lot de coches porte l\'enseigne choisie, et seulement si elle l\'est', function () {
-        var lot = Core.buildLotCoches(
-          {
-            'u-a': { quantite: '2 briques', commentaire: 'demi-sel', enseigne_id: 6 },
-            'u-b': { quantite: '', commentaire: '' },
-          },
-          'aaaaaaaa-1111-4111-8111-111111111111',
-          '2026-08-19 20:00:00',
-        );
-        egal(lot.format, 'cockpit-courses-coches');
-        egal(lot.version, 3);
-        egal(lot.coches[0], {
-          article_uuid: 'u-a', quantite: '2 briques', commentaire: 'demi-sel', enseigne_id: 6,
-        });
-        // Sans choix, le champ est ABSENT : le PC gardera l'enseigne de l'article.
-        egal(lot.coches[1], { article_uuid: 'u-b', quantite: '', commentaire: '' });
-      });
-
-      test('un lot VIDE reste un document valide (il ne décoche rien)', function () {
-        var lot = Core.buildLotCoches({}, 'x', '2026-08-19 20:00:00');
-        egal(lot.coches, []);
-      });
-
-      test('l\'envoi dit au PC quelle liste faire, et sous quel nom (08-10-2026)', function () {
-        var lot = Core.buildLotCoches({}, 'x', '2026-10-08 16:14:02', 'repas_rapides', 'abcdef12-3456');
-        egal(lot.source, 'repas_rapides');
-        egal(lot.liste_uuid, 'abcdef12-3456');
-        // Une source inconnue retombe sur la liste complète, jamais sur du vide.
-        egal(Core.buildLotCoches({}, 'x', 'q', 'n_importe', 'u').source, 'complete');
-        egal(Core.buildLotCoches({}, 'x', 'q').liste_uuid, '');
-      });
-
-      test('« Tout décocher » fait ici part avec l\'envoi suivant, et seulement s\'il a eu lieu', function () {
-        // Le PC décoche TOUT avant d'appliquer un envoi qui porte la remise (08-10-2026).
-        egal(Core.buildLotCoches({}, 'x', 'q', 'complete', 'u', true).remise_a_zero, true);
-        egal(Core.buildLotCoches({}, 'x', 'q', 'complete', 'u').remise_a_zero, false);
-        egal(Core.buildLotCoches({}, 'x', 'q', 'complete', 'u', null).remise_a_zero, false);
-      });
-
-      test('les coches du téléphone : la locale l\'emporte sur l\'envoyée', function () {
-        var tout = Core.fusionCochesCourses(
-          { 'u-a': { quantite: '1', commentaire: '', lot: 'L1' }, 'u-b': { quantite: '', commentaire: '', lot: 'L1' } },
-          { 'u-a': { quantite: '2', commentaire: '' }, 'u-c': { quantite: '', commentaire: '' } },
-        );
-        egal(Object.keys(tout).sort(), ['u-a', 'u-b', 'u-c']);
-        egal(tout['u-a'].quantite, '2');
-      });
-
-      test('le téléphone oublie les coches que le PC a reçues, et elles seules', function () {
-        var envoyees = {
-          'u-a': { quantite: '', commentaire: '', lot: 'L1' },
-          'u-b': { quantite: '', commentaire: '', lot: 'L2' },
-        };
-        egal(Object.keys(Core.oublierEnvoyees(envoyees, ['L1'])), ['u-b']);
-        egal(Object.keys(Core.oublierEnvoyees(envoyees, [])).sort(), ['u-a', 'u-b']);
-        egal(Core.oublierEnvoyees(envoyees, ['L1', 'L2']), {});
-        // Un fichier du PC trop ancien pour porter l'accusé : rien n'est perdu.
-        egal(Object.keys(Core.oublierEnvoyees(envoyees, undefined)).sort(), ['u-a', 'u-b']);
-      });
-
-      test('le fichier du PC porte l\'accusé de réception, tolérant s\'il manque', function () {
+      test('le fichier du PC dit s\'il sait lire des gestes datés', function () {
         var base = { format: 'cockpit-courses', version: 3, genere_le: '2026-10-08 16:20:00' };
-        egal(Core.parseCourses(JSON.stringify(base)).lots_recus, []);
-        base.lots_recus = ['L1', 42, 'L2'];
-        egal(Core.parseCourses(JSON.stringify(base)).lots_recus, ['L1', 'L2']);
+        egal(Core.parseCourses(JSON.stringify(base)).vivantes, false, 'un Cockpit d\'avant');
+        base.coches_vivantes = true;
+        egal(Core.parseCourses(JSON.stringify(base)).vivantes, true);
       });
 
-      test('l\'éphémère du téléphone prend l\'UNION des coches PC et locales', function () {
-        var articles = [
-          ART('Pain', 5, 'CÉRÉALES', { coche: true, quantite: 'une miche' }),
-          ART('Beurre', 1, 'FRAIS'),
-          ART('Sucre', 1, 'ÉPICERIE'),
-        ];
-        var doc = Core.buildEphemereTelephone(
-          articles, { 'u-Beurre': { quantite: '1 plaquette', commentaire: '' } },
-          'complete', 'dddddddd', '2026-08-19 10:00:00', ENS,
-        );
-        egal(doc.format, 'cockpit-courses-ephemere');
-        egal(doc.version, 3);
-        egal(doc.origine, 'telephone');
-        egal(doc.volets.sur_place.map(function (l) { return l.nom; }), ['Pain']);
-        egal(doc.volets.drive_en_ligne.map(function (l) { return l.nom; }), ['Beurre']);
-        egal(doc.volets.sur_place[0].quantite, 'une miche', 'la quantité du PC est reprise');
-        egal(doc.volets.drive_en_ligne[0].quantite, '1 plaquette', 'celle du téléphone gagne');
+      // ---- Les gestes datés (25-12-2026) ----
+
+      var T1 = '2026-12-20T10:00:00.000Z';
+      var T2 = '2026-12-20T11:00:00.000Z';
+      var T3 = '2026-12-20T12:00:00.000Z';
+      var FUTUR = '2030-01-01T00:00:00.000Z';
+      var AUPC = function (nom, coche, coche_le, plus) {
+        return Object.assign(ART(nom, 1, 'FRAIS', { coche: coche }), { coche_le: coche_le || '', pris: false, pris_le: '' }, plus);
+      };
+      var ICI = function (plus) {
+        return Object.assign({ coche: false, coche_le: '', quantite: '', commentaire: '', enseigne_id: null, pris: false, pris_le: '', parti: '' }, plus);
+      };
+      var vu = function (article, etat) { return Core.vueCourses([article], { 'u-Pain': etat })[0]; };
+
+      test('ce qu\'on voit : le geste le plus récent, du PC ou d\'ici', function () {
+        var ici = ICI({ coche: true, coche_le: T2, quantite: 'deux', commentaire: 'tranché', enseigne_id: 6 });
+        var v = vu(AUPC('Pain', false, T1), ici);
+        egal([v.coche, v.quantite, v.commentaire, v.coche_enseigne_id, v.coche_le], [true, 'deux', 'tranché', 6, T2]);
+        egal(vu(AUPC('Pain', false, T3), ici).coche, false, 'décoché ensuite au PC');
+        egal(vu(AUPC('Pain', true, T2, { quantite: 'trois' }), ici).quantite, 'trois', 'à égalité, le PC');
+        egal(vu(AUPC('Pain', true, ''), undefined).coche, true, 'jamais daté : celui du PC');
+        egal(vu(AUPC('Pain', true, T1), ICI({ coche_le: T2 })).coche, false, 'décocher ici est un geste');
       });
 
-      test('une enseigne choisie à la coche change le VOLET de la ligne', function () {
-        // Le point de la demande : « je veux pouvoir choisir l'enseigne, mais cela ne
-        // change pas l'enseigne par défaut de l'article ».
-        var articles = [ART('Beurre', 1, 'FRAIS', { coche: true, detail: 'Super U rayon bio' })];
-        var doc = Core.buildEphemereTelephone(
-          articles, { 'u-Beurre': { quantite: '', commentaire: '', enseigne_id: 6 } },
-          'complete', 'x', '2026-08-19 10:00:00', ENS,
-        );
-        egal(doc.volets.drive_en_ligne, [], 'il ne part plus au drive');
-        egal(doc.volets.sur_place[0].enseigne_principale, 'Marché');
-        // Le détail de lieu ne suit PAS : « Super U rayon bio » n'a rien à faire au marché.
-        egal(doc.volets.sur_place[0].enseigne_detail, '');
-        egal(articles[0].enseigne_id, 1, 'et l\'article garde son enseigne');
+      test('« pris » a sa propre heure, et ne vaut que dans la liste', function () {
+        var pris = ICI({ pris: true, pris_le: T2 });
+        egal([vu(AUPC('Pain', true, T3), pris).pris, vu(AUPC('Pain', true, T3), pris).coche], [true, true]);
+        egal(vu(AUPC('Pain', true, T1, { pris_le: T3 }), pris).pris, false, 'remis au PC ensuite');
+        egal(vu(AUPC('Pain', false, T1), pris).pris, false, 'plus dans la liste');
+        egal(vu(AUPC('Pain', true, T1, { pris: true, pris_le: T1 }), undefined).pris, true);
       });
 
-      test('une ligne d\'éphémère porte UN prix, celui de son enseigne', function () {
-        var articles = [
-          ART('Beurre', 1, 'FRAIS', { coche: true, prix: { '1': '11,80 €/kg', '3': '12,60 €/kg' } }),
-        ];
-        var doc = Core.buildEphemereTelephone(articles, {}, 'complete', 'x', '2026-08-19 10:00:00', ENS);
-        egal(doc.volets.drive_en_ligne[0].prix, '11,80 €/kg', 'celui de Super U, pas les deux');
+      test('cocher ou décocher remet tout à zéro, et se date après ce qu\'on voyait', function () {
+        var avant = AUPC('Pain', true, FUTUR, { quantite: 'deux', commentaire: 'x', coche_enseigne_id: 6, pris: true, pris_le: FUTUR });
+        var hors = Core.gesteCourse(vu(avant), null, { coche: false });
+        egal([hors.coche, hors.quantite, hors.commentaire, hors.enseigne_id, hors.pris], [false, '', '', null, false]);
+        egal([hors.coche_le, hors.pris_le], ['2030-01-01T00:00:00.001Z', '2030-01-01T00:00:00.001Z'], 'un PC en avance ne le gèle pas');
+        var dedans = Core.gesteCourse(vu(avant, hors), hors, { coche: true });
+        egal([dedans.coche, dedans.quantite, dedans.pris, dedans.coche_le], [true, '', false, '2030-01-01T00:00:00.002Z']);
+        // Précisé ici, puis décoché avant que le PC n'ait lu : rien n'en reste.
+        var precise = ICI({ coche: true, coche_le: T2, quantite: 'deux', commentaire: 'x', enseigne_id: 6 });
+        var fini = Core.gesteCourse(vu(AUPC('Pain', false, T1), precise), precise, { coche: false });
+        egal([fini.quantite, fini.commentaire, fini.enseigne_id], ['', '', null]);
       });
 
-      test('l\'éphémère du téléphone respecte la liste source', function () {
-        var articles = [
-          ART('Pain', 5, 'CÉRÉALES', { coche: true, rapide: true }),
-          ART('Cirage', 4, 'DIVERS', { coche: true }),
-        ];
-        var doc = Core.buildEphemereTelephone(articles, {}, 'repas_rapides', 'x', '2026-08-19 10:00:00', ENS);
-        egal(doc.source, 'repas_rapides');
-        egal(doc.volets.sur_place.map(function (l) { return l.nom; }), ['Pain']);
+      test('préciser garde le reste, et ne touche pas à « pris »', function () {
+        var avant = AUPC('Pain', true, T1, { quantite: 'deux', commentaire: 'x', coche_enseigne_id: 6, pris: true, pris_le: T1 });
+        var e = Core.gesteCourse(vu(avant), null, { quantite: 'trois' });
+        egal([e.coche, e.quantite, e.commentaire, e.enseigne_id, e.pris_le], [true, 'trois', 'x', 6, '']);
+        vrai(e.coche_le > T1);
+        egal(vu(avant, e).pris, true);
+        egal(Core.gesteCourse(vu(avant), e, { enseigne_id: null }).enseigne_id, null, 'retour au magasin habituel');
       });
 
-      test('l\'éphémère groupe le volet « sur place » par lieu', function () {
-        var articles = [
-          ART('b', 3, 'FRAIS', { coche: true }),
-          ART('a', 4, 'FRAIS', { coche: true }),
-          ART('c', 3, 'FRAIS', { coche: true }),
-        ];
-        var doc = Core.buildEphemereTelephone(articles, {}, 'complete', 'x', '2026-08-19 10:00:00', ENS);
-        egal(
-          doc.volets.sur_place.map(function (l) { return l.enseigne_principale; }),
-          ['Biocoop', 'Biocoop', 'Boucher'],
-        );
+      test('« pris » ne date que lui-même', function () {
+        var e = Core.gesteCourse(vu(AUPC('Pain', true, T1)), null, { pris: true });
+        egal([e.pris, e.coche_le], [true, '']);
+        vrai(e.pris_le > T1);
+        var garde = ICI({ coche: true, coche_le: T2, quantite: 'deux' });
+        egal(Core.gesteCourse(vu(AUPC('Pain', false, T1), garde), garde, { pris: true }).quantite, 'deux', 'la coche d\'ici reste à dire');
       });
 
-      test('le document fabriqué se relit par son propre analyseur', function () {
-        var doc = Core.buildEphemereTelephone([], {}, 'complete', 'x', '2026-08-19 10:00:00', ENS);
-        var relu = JSON.parse(Core.documentJson(doc));
-        egal(relu.format, 'cockpit-courses-ephemere');
-        egal(relu.version, 3);
+      test('un geste s\'oublie quand le PC le montre, ou en montre un plus récent', function () {
+        var etats = {
+          'u-a': ICI({ coche: true, coche_le: T2 }), 'u-b': ICI({ coche: true, coche_le: T2 }), 'u-c': ICI({ coche: true, coche_le: T2 }),
+          'u-d': ICI({ coche: true, coche_le: T1, pris: true, pris_le: T3 }), 'u-parti': ICI({ coche: true, coche_le: T3 }),
+        };
+        var reste = Core.menageEtats([AUPC('a', true, T2), AUPC('b', true, T3), AUPC('c', false, T1), AUPC('d', true, T2)], etats);
+        egal(Object.keys(reste).sort(), ['u-c', 'u-d'], '« pris » pas encore lu garde sa ligne ; un article supprimé s\'en va');
+      });
+
+      test('l\'appli ouverte deux fois : le plus récent de chaque geste', function () {
+        var ici = { 'u-a': ICI({ coche: true, coche_le: T2, quantite: 'ici', pris_le: T1 }), 'u-b': ICI({ coche: true, coche_le: T1 }) };
+        var la = { 'u-a': ICI({ coche: true, coche_le: T1, quantite: 'là', pris: true, pris_le: T3 }), 'u-c': ICI({ coche: true, coche_le: T1 }) };
+        [Core.fusionnerEtats(ici, la), Core.fusionnerEtats(la, ici)].forEach(function (f) {
+          egal(Object.keys(f).sort(), ['u-a', 'u-b', 'u-c']);
+          egal([f['u-a'].quantite, f['u-a'].pris, f['u-a'].pris_le], ['ici', true, T3]);
+        });
+      });
+
+      test('ce qui est parti ne repart pas, un geste de plus repart', function () {
+        var etats = { 'u-a': ICI({ coche: true, coche_le: T1 }), 'u-b': ICI({ coche: true, coche_le: T1 }) };
+        egal(Core.nbEtatsAEnvoyer(etats), 2);
+        var partis = Core.etatsPartis(etats);
+        egal(Core.nbEtatsAEnvoyer(partis), 0);
+        // Un geste fait pendant l'envoi : la marque arrive après lui, et ne le concerne pas.
+        var depuis = Object.assign({}, etats, { 'u-b': ICI({ coche_le: T2 }) });
+        egal(Core.nbEtatsAEnvoyer(Core.fusionnerEtats(depuis, partis)), 1);
+        egal(Core.nbEtatsAEnvoyer(Core.fusionnerEtats(partis, etats)), 0, 'l\'autre fenêtre ne le défait pas');
+      });
+
+      test('l\'envoi : la forme exacte que le PC attend', function () {
+        var lot = Core.lotCourses({ 'u-a': ICI({ coche: true, coche_le: T1, quantite: 'deux', enseigne_id: 6, parti: 'x' }) }, 'L1', '2026-12-25 11:00:00');
+        egal(lot, {
+          format: 'cockpit-courses-coches', version: 4, uuid: 'L1', genere_le: '2026-12-25 11:00:00',
+          etats: [{ article_uuid: 'u-a', coche: true, coche_le: T1, quantite: 'deux', commentaire: '', enseigne_id: 6, pris: false, pris_le: '' }],
+        });
+      });
+
+      test('la version d\'avant : ses coches deviennent des gestes, rien ne s\'en perd', function () {
+        var articles = [AUPC('ici', false, ''), AUPC('partie', false, T1), AUPC('pc', true, T1, { quantite: 'une' }), AUPC('rien', false, '')];
+        var avant = function (plus) { return Object.assign({ coches: {}, envoyees: {}, envoyees_le: null, remise: false, remise_le: null, pris: {} }, plus); };
+        var e = Core.etatsDepuisAvant(articles, avant({
+          coches: { 'u-ici': { quantite: 'deux', commentaire: '', enseigne_id: 6 }, 'u-pc': { quantite: '', commentaire: 'x' } },
+          envoyees: { 'u-partie': { quantite: 'trois', commentaire: '', lot: 'L' } }, envoyees_le: T2, pris: { 'u-pc': true, 'u-rien': true },
+        }));
+        egal(Object.keys(e).sort(), ['u-ici', 'u-partie', 'u-pc']);
+        egal([e['u-ici'].coche, e['u-ici'].quantite, e['u-ici'].enseigne_id], [true, 'deux', 6]);
+        egal([e['u-partie'].quantite, e['u-partie'].coche_le], ['trois', T2], 'datée de son départ : ce que le PC a fait depuis passe devant');
+        egal([e['u-pc'].quantite, e['u-pc'].commentaire, e['u-pc'].pris], ['une', 'x', true], 'la quantité du PC reste');
+        var r = Core.etatsDepuisAvant(articles, avant({ coches: { 'u-ici': { quantite: '', commentaire: '' } }, remise: true, pris: { 'u-pc': true } }));
+        egal([r['u-ici'].coche, r['u-pc'].coche, r['u-pc'].pris], [true, false, false], '« Tout décocher », puis une coche');
+        egal(Core.etatsDepuisAvant(articles, avant({ remise: true, remise_le: T2 }))['u-pc'].coche_le, T2);
+      });
+
+      test('Ma liste : les cochés, sur place d\'abord, par magasin, rayon et nom', function () {
+        var groupes = Core.listeCourses([
+          ART('b', 3, 'FRAIS', { coche: true }), ART('z', 4, 'DIVERS', { coche: true }), ART('a', 4, 'FRAIS', { coche: true }),
+          ART('c', 3, 'FRAIS', { coche: true }), ART('d', 1, 'FRAIS', { coche: true }), ART('e', 1, 'FRAIS'),
+          ART('f', undefined, 'FRAIS', { coche: true }), ART('g', 3, 'FRAIS', { coche: true, volet: 'drive_en_ligne' }),
+        ], ENS, {});
+        egal(groupes.map(function (g) { return g.magasin + ' ' + g.lieu + ' ' + g.lignes.map(function (l) { return l.nom; }).join(''); }),
+          ['Sans magasin sur place f', 'Biocoop sur place bc', 'Boucher sur place za', 'Biocoop drive g', 'Super U drive d']);
+      });
+
+      test('une ligne : le prix et le nom du magasin retenu, sans le détail de l\'habituel', function () {
+        var ligne = function (options) {
+          return Core.listeCourses([ART('Beurre', 1, 'FRAIS', Object.assign({ coche: true, detail: 'rayon bio', prix: { 1: '2 €', 6: '3 €' }, indisponible_le: '2026-12-20' }, options))], ENS, {})[0].lignes[0];
+        };
+        var chez = ligne({});
+        egal([chez.magasin, chez.detail, chez.prix, chez.rupture, chez.lieu], ['Super U', 'rayon bio', '2 €', '2026-12-20', 'sur place']);
+        var ailleurs = ligne({ coche_enseigne_id: 6 });
+        egal([ailleurs.magasin, ailleurs.detail, ailleurs.prix, ailleurs.rupture], ['Marché', '', '3 €', ''], 'la rupture est chez l\'autre');
+      });
+
+      test('pas trouvé au drive : il passe au magasin, et seulement s\'il était au drive', function () {
+        var articles = [ART('d', 1, 'FRAIS', { coche: true }), ART('s', 4, 'FRAIS', { coche: true })];
+        var groupes = Core.listeCourses(articles, ENS, { 'u-d': true, 'u-s': true });
+        egal(groupes.map(function (g) { return g.magasin + ' ' + g.lieu; }), ['Boucher sur place', 'Super U sur place']);
+        egal(groupes.map(function (g) { return [g.lignes[0].drive, g.lignes[0].passe]; }), [[false, false], [true, true]]);
       });
 
       // ---- La liaison avec le PC (23-12-2026) ----
@@ -1545,15 +1495,6 @@
         egal(Core.parseCodeLiaison(null).ok, false);
       });
 
-      test('la liste du téléphone ne cède qu\'à un PC qui a lu son envoi', function () {
-        var liste = { genere_le: '2026-12-23 10:00:00', lot: 'aaa' };
-        egal(Core.listeTelRemplacee(liste, '2026-12-23 11:00:00', ['bbb']), false);
-        egal(Core.listeTelRemplacee(liste, '2026-12-23 09:00:00', ['bbb', 'aaa']), true);
-        egal(Core.listeTelRemplacee(null, '2026-12-23 11:00:00', []), false);
-        // Une liste d'avant cette version ne connaît pas son envoi : l'ancienne règle.
-        egal(Core.listeTelRemplacee({ genere_le: '2026-12-23 10:00:00' }, '2026-12-23 11:00:00', []), true);
-        egal(Core.listeTelRemplacee({ genere_le: '2026-12-23 10:00:00' }, '2026-12-23 09:00:00', []), false);
-      });
 
       // ---- Bilan ----
 
