@@ -32,7 +32,7 @@
     tickets: [],
     colonnes: [],
     // La petite fenêtre du moment, ou `null`. Catégories et colonnes : 'liste', 'saisie', 'suppression',
-    // 'famille', avec leur `sorte`. Ticket ouvert : 'date', 'liens'.
+    // 'famille', 'famille-neuve', avec leur `sorte`. Ticket ouvert : 'date', 'liens'.
     feuille: null,
     // Recherche, filtres et défilement de chaque liste.
     vues: { jour: vueVierge(), notes: vueVierge(), idees: vueVierge(), tickets: vueVierge() },
@@ -55,7 +55,7 @@
     plusLong: '',
     cible: null,
     cibleNom: '',
-    // L'identifiant de la catégorie d'une idée (`categoriesDe`).
+    // L'identifiant de la catégorie d'une idée (`rangsIdees`).
     categorie: null,
     // Tout ce qu'un ticket ouvert a autour de son texte : colonne, date, prioritaire, rappel, liens.
     reglages: {},
@@ -135,20 +135,19 @@
   function vueVierge() {
     return {
       recherche: '',
-      // `undefined` rien de choisi, `null` tous, 'sans' les notes sans projet, sinon une clé.
+      // `undefined` rien de choisi ; une clé, ou 'sans' ce qui n'a pas de projet. Notes : `null`, tous.
       projet: undefined,
       // Une recherche cherche partout : elle a son propre choix, et rend l'autre quand on l'efface.
       projetCherche: null,
-      categorie: null,
       rangees: false,
-      // Le Backlog seul : la ligne du sommaire qui est ouverte, et où en était le sommaire.
+      // Backlog et Idées : la ligne du sommaire qui est ouverte, et où en était le sommaire.
       choix: null,
       hautSommaire: 0,
       // « Aujourd'hui » seul : la sorte de choses trouvées qu'on regarde, ou `null` pour toutes.
       trouve: null,
       defilement: 0,
-      // Ce que la liste montre vraiment : une page blanche naît là.
-      montre: { projet: null, categorie: null },
+      // Le projet que les notes montrent vraiment : une page blanche naît là.
+      montre: null,
     };
   }
 
@@ -340,29 +339,30 @@
     return S.categories.some(function (c) { return typeof c.id === 'number'; });
   }
 
-  // Celles d'un projet, supprimées comprises. D'ici là, celles du dernier fichier reçu, en lecture.
-  function categoriesDe(cle) {
-    if (gestionCategories()) return S.categories.filter(function (c) { return c.cible === cle; });
-    return (Core.categoriesDe(projetBacklog(cle)) || []).map(function (c) {
-      return { uuid: 'id:' + c.id, id: c.id, libelle: c.libelle, couleur: c.couleur, etat: 'active' };
-    });
+  // Toutes, supprimées comprises. D'ici là, celles du dernier fichier reçu, en lecture.
+  function rangsIdees() {
+    if (gestionCategories()) return S.categories;
+    return S.backlogs.reduce(function (rangs, p) {
+      return rangs.concat((Core.categoriesDe(p) || []).map(function (c, rang) {
+        return {
+          uuid: 'id:' + c.id, id: c.id, cible: p.cle, libelle: c.libelle, couleur: c.couleur, famille: c.famille || null,
+          ordre: rang, etat: 'active',
+        };
+      }));
+    }, []);
   }
 
   function categoriesDuProjet(cle) {
-    return categoriesDe(cle).filter(function (c) { return c.etat !== 'supprimee'; });
+    return rangsIdees().filter(function (c) { return c.cible === cle && c.etat !== 'supprimee'; });
   }
 
   function categorieDe(n) {
-    return Core.categorieDe(n, categoriesDe(n.cible));
+    return Core.placeurIdees(rangsIdees())(n);
   }
 
   // Ce qu'une idée retient de sa catégorie.
   function placeCategorie(c) {
     return { categorie: c && gestionCategories() ? c.uuid : null, categorie_id: c && typeof c.id === 'number' ? c.id : null };
-  }
-
-  function teinte(c) {
-    return Core.COULEURS[c.couleur] || c.couleur || '#8A8F94';
   }
 
   // Un projet archivé au PC emporte ses idées et ses tickets. Ce qui n'est pas encore parti se voit
@@ -383,42 +383,35 @@
       : n.genre === 'idee' ? '<span class="badge-genre badge-idee">Idée</span>' : '';
   }
 
-  // `trouve` : ce qu'on cherche partout, avec la sorte de ce qui est trouvé.
-  function carteNote(n, trouve) {
-    var apercu = trouve ? Core.apercuTrouve(n.texte, trouve.mots) : Core.apercuCarte(n.texte);
-    var ou = n.cible_nom || '';
-    if ((trouve ? trouve.sorte : S.ecran) === 'idees') {
-      ou = [trouve || S.vues.idees.montre.projet === null ? ou : '', (categorieDe(n) || {}).libelle].filter(Boolean).join(' · ');
-    }
-    var liens = (n.liens || []).length;
+  // `mots` : ce qu'on cherche partout.
+  function carteNote(n, mots) {
+    var apercu = mots ? Core.apercuTrouve(n.texte, mots) : Core.apercuCarte(n.texte);
     return (
-      '<button type="button" class="carte-note" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) +
-      (trouve ? '" data-sorte="' + trouve.sorte : '') +
-      '" style="--teinte:' + ech(couleurProjet(n.cible)) + '">' +
+      '<button type="button" class="carte-note" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) + '" data-sorte="notes"' +
+      ' style="--teinte:' + ech(couleurProjet(n.cible)) + '">' +
       '<span class="date-objet">' + ech(Core.dateHeure(n.modifie_le || n.cree_le)) + '</span>' +
       '<span class="carte-titre">' + ech(apercu.titre) + '</span>' +
       (apercu.suite ? '<span class="carte-suite">' + ech(apercu.suite) + '</span>' : '') +
       '<span class="carte-bas">' +
-      (ou ? '<span class="carte-projet">' + ech(ou) + '</span>' : '') + badgeGenre(n) +
-      (liens ? '<span>' + liens + (liens === 1 ? ' lien' : ' liens') + '</span>' : '') +
+      (n.cible_nom ? '<span class="carte-projet">' + ech(n.cible_nom) + '</span>' : '') + badgeGenre(n) +
       (n.epinglee ? '<span class="carte-epingle">Épinglée</span>' : '') +
-      (trouve && n.etat === 'archivee' ? '<span class="carte-epingle">' + (trouve.sorte === 'idees' ? 'De côté' : 'Archivée') + '</span>' : '') +
+      (mots && n.etat === 'archivee' ? '<span class="carte-epingle">Archivée</span>' : '') +
       '</span></button>'
     );
   }
 
   // Deux colonnes, remplies en alternance : l'ordre se lit de gauche à droite.
-  function grille(notes, trouve) {
+  function grille(notes, mots) {
     return '<div class="grille-notes">' + [0, 1].map(function (colonne) {
       return '<div class="colonne-notes">' + notes
         .filter(function (n, i) { return i % 2 === colonne; })
-        .map(function (n) { return carteNote(n, trouve); }).join('') + '</div>';
+        .map(function (n) { return carteNote(n, mots); }).join('') + '</div>';
     }).join('') + '</div>';
   }
 
   // Une rangée de filtres. Le nombre dit, sans y toucher, ce qui n'est pas affiché.
-  // Trois formes, comme au PC, pour ne jamais les confondre (24-12-2026) : la vue en onglets
-  // soulignés, le projet en pastilles rondes, la catégorie en étiquettes carrées sur un fond à part.
+  // Deux formes, comme au PC, pour ne jamais les confondre (24-12-2026) : la vue en onglets
+  // soulignés, le projet en pastilles rondes.
   function rangeeFiltres(forme, cle, action, choisi, filtres) {
     return '<div class="filtres filtres-' + forme + '" data-rangee="' + ech(cle) + '">' +
       (forme === 'projet' ? '<span class="filtres-nom">Projet</span>' : '') + filtres.map(function (f) {
@@ -438,10 +431,7 @@
       chercher: 'Chercher dans les notes', aucune: 'Aucune note ici.', rien: 'Rien trouvé dans les notes.',
       actives: 'Notes', rangees: 'Archivées', dicter: 'Dicter une note', nouvelle: 'Nouvelle note',
     },
-    idees: {
-      chercher: 'Chercher dans toutes les idées', aucune: 'Aucune idée ici.', rien: 'Rien trouvé dans les idées.',
-      actives: 'Idées', rangees: 'De côté', dicter: 'Dicter une idée', nouvelle: 'Nouvelle idée',
-    },
+    idees: { chercher: 'Chercher dans toutes les idées', dicter: 'Dicter une idée', nouvelle: 'Nouvelle idée' },
     tickets: { chercher: 'Chercher dans tous les tickets', dicter: 'Dicter un ticket', nouvelle: 'Nouveau ticket' },
   };
 
@@ -450,42 +440,22 @@
     if (S.ecran === 'jour') return listeJour();
     return (S.vues[S.ecran].recherche.trim() === '' ? ''
       : '<div class="vers-partout"><button type="button" data-action="chercher-partout">Chercher partout</button></div>') +
-      (S.ecran === 'tickets' ? listeTickets() : listeCartes());
+      (S.ecran === 'tickets' ? listeTickets() : S.ecran === 'idees' ? listeIdees() : listeCartes());
   }
 
   function listeCartes() {
-    var idees = S.ecran === 'idees';
-    var vue = S.vues[S.ecran];
-    var mots = MOTS[S.ecran];
+    var vue = S.vues.notes;
+    var mots = MOTS.notes;
     var cherche = vue.recherche.trim() !== '';
-    var partout = Core.repartirNotes(Core.trierNotes(idees ? visibles(S.idees) : S.notes), null, vue.recherche);
+    var partout = Core.repartirNotes(Core.trierNotes(S.notes), null, vue.recherche);
     var montrees = cherche ? partout.active.concat(partout.archivee) : vue.rangees ? partout.archivee : partout.active;
 
     var projets = Core.projetsDe(montrees);
-    var voulu = cherche ? vue.projetCherche : vue.projet !== undefined ? vue.projet : idees ? S.projetIdees : null;
+    var voulu = cherche ? vue.projetCherche : vue.projet;
     // Un projet qui n'a rien ici laisserait une page vide sans rien qui l'explique.
     var projet = projets.some(function (p) { return p.cle === voulu; }) ? voulu : null;
-    // Un seul projet a des idées : pas de rangée pour le choisir, mais ses catégories se montrent.
-    if (idees && !cherche && projets.length === 1 && projets[0].cle !== 'sans') projet = projets[0].cle;
-    function duProjet(n) { return projet === null || (n.cible || 'sans') === projet; }
-
-    // Une catégorie neuve est vide : elle se montre quand même, là où l'on range ses idées.
-    var rangement = idees && projet !== null && projet !== 'sans' && !cherche && !vue.rangees && gestionCategories();
-    var places = {};
-    if (idees && projet !== null) {
-      partout.active.concat(partout.archivee).filter(duProjet).forEach(function (n) {
-        places[n.uuid] = (categorieDe(n) || {}).uuid;
-      });
-    }
-    var categories = !idees || projet === null ? [] : categoriesDuProjet(projet).map(function (c) {
-      return {
-        cle: c.uuid, nom: c.libelle, couleur: teinte(c),
-        compte: montrees.filter(function (n) { return places[n.uuid] === c.uuid; }).length,
-      };
-    }).filter(function (c) { return rangement || c.compte > 0; });
-    var categorie = categories.some(function (c) { return c.cle === vue.categorie; }) ? vue.categorie : null;
-    vue.montre = { projet: projet, categorie: categorie };
-    function garder(n) { return duProjet(n) && (categorie === null || places[n.uuid] === categorie); }
+    vue.montre = projet;
+    function garder(n) { return projet === null || (n.cible || 'sans') === projet; }
 
     var actives = partout.active.filter(garder);
     var rangees = partout.archivee.filter(garder);
@@ -500,15 +470,6 @@
           .concat(projets.map(function (p) {
             return { cle: p.cle, nom: p.nom, couleur: p.cle === 'sans' ? null : couleurProjet(p.cle), compte: p.compte };
           })))
-        : '') +
-      (rangement || categories.length > 1
-        ? '<div class="bloc-categories"><div class="bloc-categories-tete"><span class="filtres-nom">Catégorie</span>' +
-          (rangement
-            ? '<button type="button" data-action="categorie-nouvelle">+ Catégorie</button>' +
-              (categories.length > 0 ? '<button type="button" data-action="categories-ouvrir">Modifier</button>' : '')
-            : '') + '</div>' +
-          rangeeFiltres('categorie', projet, 'idees-categorie', categorie,
-            [{ cle: null, nom: 'Toutes', compte: montrees.filter(duProjet).length }].concat(categories)) + '</div>'
         : '') +
       (principales.length > 0
         ? grille(principales)
@@ -560,7 +521,7 @@
         '<section class="groupe-jour"><h2 class="titre-jour">Aujourd\'hui</h2><p class="jour-vide">Rien de prévu.</p></section>') +
       groupe('En retard', ' en-retard', page.retard) + groupe('À venir', '', page.venir) +
       (nbRappels === 0 ? '' : '<section class="groupe-jour"><h2 class="titre-jour">Rappels <span class="filtre-compte">' + nbRappels +
-        '</span></h2>' + groupesTickets(page.rappels, Object.assign({}, ou, { ditProjet: false })) + '</section>')
+        '</span></h2>' + groupesCartes(page.rappels, Object.assign({}, ou, { ditProjet: false, carte: carteTicket })) + '</section>')
     );
   }
 
@@ -571,7 +532,7 @@
   function listeTrouvee() {
     var vue = S.vues.jour;
     var trouve = Core.chercherPartout({
-      tickets: visibles(S.tickets), idees: visibles(S.idees), notes: S.notes, colonnes: S.colonnes, categories: S.categories,
+      tickets: visibles(S.tickets), idees: visibles(S.idees), notes: S.notes, colonnes: S.colonnes, categories: rangsIdees(),
     }, vue.recherche);
     var sortes = Object.keys(TROUVES).filter(function (sorte) { return trouve[sorte].length > 0; });
     if (sortes.length === 0) return '<p class="notes-vide">Rien trouvé, ni ticket, ni idée, ni note.</p>';
@@ -580,7 +541,8 @@
     var seule = sortes.length === 1;
     var choisie = seule ? sortes[0] : sortes.indexOf(vue.trouve) !== -1 ? vue.trouve : null;
     var ou = {
-      projet: null, index: Core.indexColonnes(S.colonnes), maintenant: new Date(), ditColonne: true, trouve: vue.recherche,
+      projet: null, index: Core.indexColonnes(S.colonnes), place: Core.placeurIdees(rangsIdees()), maintenant: new Date(),
+      ditColonne: true, trouve: vue.recherche,
     };
     function nombre(n, sorte) { return n + trouve[sorte].length; }
     return (
@@ -592,8 +554,8 @@
         return '<section class="groupe-jour groupe-cherche">' +
           (choisie === null || seule ? '<h2 class="titre-jour">' + TROUVES[sorte] +
             (seule ? ' <span class="filtre-compte">' + montres.length + '</span>' : '') + '</h2>' : '') +
-          (sorte === 'tickets' ? montres.map(function (t) { return carteTicket(t, ou); }).join('')
-            : grille(montres, { sorte: sorte, mots: vue.recherche })) +
+          (sorte === 'notes' ? grille(montres, vue.recherche)
+            : montres.map(function (n) { return (sorte === 'idees' ? carteIdee : carteTicket)(n, ou); }).join('')) +
           (reste === 0 ? '' : '<button type="button" class="bouton bouton-doux" data-action="jour-sorte" data-cle="' + sorte + '">' +
             'Voir ' + (reste === 1 ? 'le dernier' : 'les ' + reste + ' autres') + '</button>') + '</section>';
       }).join('')
@@ -678,6 +640,20 @@
     );
   }
 
+  // Les choix d'un menu, une famille par groupe, dans l'ordre du sommaire.
+  function optionsRangees(rangs, cible, choisie) {
+    var rangees = Core.rangeesColonnes(rangs, cible);
+    function option(c) {
+      return '<option value="' + ech(c.uuid) + '"' + (choisie && c.uuid === choisie.uuid ? ' selected' : '') + '>' +
+        ech(Core.nomSitue(c, rangs)) + '</option>';
+    }
+    return rangees.familles.map(function (f) {
+      var options = f.colonnes.map(option).join('');
+      return rangees.familles.length === 1 && f.nom === null ? options
+        : '<optgroup label="' + ech(f.nom || 'Sans famille') + '">' + options + '</optgroup>';
+    }).join('') + (rangees.fait ? option(rangees.fait) : '');
+  }
+
   function choixCategorie() {
     var categories = categoriesDuProjet(S.cible);
     var gestion = S.cible && gestionCategories();
@@ -685,12 +661,9 @@
     var choisie = categories.filter(function (c) { return c.uuid === S.categorie; })[0] ||
       Core.categorieAccueil(categories);
     return (
-      '<label class="choix-categorie" style="--teinte:' + ech(choisie ? teinte(choisie) : '#8A8F94') + '">' +
+      '<label class="choix-categorie" style="--teinte:' + ech(choisie ? Core.teinteColonne(choisie) : '#8A8F94') + '">' +
       '<select data-action="idee-categorie" aria-label="Catégorie">' +
-      (choisie ? '' : '<option value="">Vrac</option>') +
-      categories.map(function (c) {
-        return '<option value="' + ech(c.uuid) + '"' + (c === choisie ? ' selected' : '') + '>' + ech(c.libelle) + '</option>';
-      }).join('') +
+      (choisie ? '' : '<option value="">Vrac</option>') + optionsRangees(categories, S.cible, choisie) +
       (gestion ? '<option value="nouvelle">+ Nouvelle catégorie…</option>' : '') +
       '</select></label>'
     );
@@ -1001,7 +974,7 @@
         return (
           '<button type="button" class="pastille' + (active ? ' pastille-active' : '') +
           '" data-action="fiche-categorie" data-id="' + c.id + '" data-libelle="' + ech(c.libelle) +
-          '" style="--teinte:' + ech(c.couleur || '#8A8F94') + '">' + ech(c.libelle) + '</button>'
+          '" style="--teinte:' + ech(c.couleur || '#8A8F94') + '">' + ech(Core.nomSitue(c, categories)) + '</button>'
         );
       })
       .join('');
@@ -1167,24 +1140,42 @@
     );
   }
 
-  // -- Le Backlog : le sommaire d'un projet, puis la liste qu'on y ouvre ----------------
+  // -- Le Backlog et les Idées : le sommaire d'un projet, puis la liste qu'on y ouvre ----
   //
-  // Mêmes règles et mêmes mots que la page « Backlog » du PC. Le sommaire, la recherche et la liste se
-  // remplacent sous le champ de recherche ; « précédent » ramène d'une liste au sommaire.
+  // Mêmes règles et mêmes mots que les pages « Backlog » et « Idées » du PC. Le sommaire, la recherche et la
+  // liste se remplacent sous le champ de recherche ; « précédent » ramène d'une liste au sommaire.
 
   // Peut-on créer et modifier des tickets ici ? Même raison que pour les catégories.
   function gestionTickets() {
     return S.colonnes.some(function (c) { return typeof c.id === 'number'; });
   }
 
-  // Le dernier projet regardé sur ce téléphone.
-  function projetMontre() {
-    return projetConnu(S.backlogProjet) || S.projets[0] || null;
+  // Ce qui n'a pas de projet connu ici : une idée écrite avant le premier échange, ou dont le projet est parti.
+  var SANS_PROJET = { cle: 'sans', nom: 'Sans projet' };
+
+  function ideesMontrees() {
+    return visibles(S.idees).map(function (n) {
+      return projetConnu(n.cible) ? n : Object.assign({}, n, { cible: SANS_PROJET.cle });
+    });
+  }
+
+  function projetsIdees(idees) {
+    return S.projets.concat(idees.some(function (n) {
+      return n.cible === SANS_PROJET.cle && (n.etat === 'active' || n.etat === 'archivee');
+    }) ? SANS_PROJET : []);
+  }
+
+  // Au Backlog, le dernier projet regardé sur ce téléphone ; aux Idées, celui que le PC choisit, puis celui
+  // qu'on a pris ici.
+  function projetMontre(sorte) {
+    if (sorte === 'tickets') return projetConnu(S.backlogProjet) || S.projets[0] || null;
+    var projets = projetsIdees(ideesMontrees());
+    return projets.filter(function (p) { return p.cle === S.vues.idees.projet; })[0] || projetDesIdees() || projets[0] || null;
   }
 
   // Une ligne du sommaire est-elle ouverte ? « Précédent » la referme.
   function listeOuverte() {
-    return S.ecran === 'tickets' && S.vues.tickets.choix !== null;
+    return !!S.vues[S.ecran] && S.vues[S.ecran].choix !== null;
   }
 
   var VIDES = {
@@ -1193,25 +1184,58 @@
     partages: 'Rien de partagé avec ce projet.',
     fait: 'Rien de terminé pour l\'instant.',
     corbeille: 'La corbeille est vide.',
+    epinglees: 'Aucune idée épinglée.',
+    decote: 'Aucune idée de côté.',
+  };
+  // Les lignes qui quittent le sommaire quand elles se vident.
+  var ABSENTES = {
+    corbeille: 'Corbeille', partages: 'Partagés avec ce projet', epinglees: 'Épinglées', decote: 'De côté',
   };
 
   function listeTickets() {
     if (!gestionTickets()) return attenteTickets();
-    var projet = projetMontre();
+    var projet = projetMontre('tickets');
     if (!projet) return '<p class="notes-vide">Aucun projet reçu du PC.</p>';
     var vue = S.vues.tickets;
     var tickets = visibles(S.tickets);
-    var ou = { projet: projet.cle, index: Core.indexColonnes(S.colonnes), maintenant: new Date() };
+    var ou = { projet: projet.cle, index: Core.indexColonnes(S.colonnes), maintenant: new Date(), carte: carteTicket };
     if (vue.recherche.trim() !== '') {
       ou.partout = ou.ditColonne = true;
-      return groupesTickets(Core.chercherTickets(tickets, S.colonnes, S.projets, vue.recherche), ou) ||
+      return groupesCartes(Core.chercherTickets(tickets, S.colonnes, S.projets, vue.recherche), ou) ||
         '<p class="notes-vide">Aucun ticket ne correspond.</p>';
     }
     var lignes = Core.sommaireBacklog(tickets, S.colonnes, projet.cle);
-    if (vue.choix !== null) return listeDuChoix(vue.choix, lignes, tickets, projet, ou);
-    var comptes = Core.aFaireParProjet(tickets, S.colonnes);
+    if (vue.choix !== null) return listeDuChoix(vue.choix, lignes, Core.groupesBacklog(tickets, S.colonnes, projet.cle, vue.choix), projet, ou);
+    return sommaire('colonnes', S.projets, projet, Core.aFaireParProjet(tickets, S.colonnes), lignes, true);
+  }
+
+  function listeIdees() {
+    if (!S.pret) return '';
+    var vue = S.vues.idees;
+    var idees = ideesMontrees();
+    var projets = projetsIdees(idees);
+    var rangs = rangsIdees();
+    var ou = { place: Core.placeurIdees(rangs), carte: carteIdee };
+    if (vue.recherche.trim() !== '') {
+      ou.partout = ou.ditColonne = true;
+      return groupesCartes(Core.chercherIdees(idees, rangs, projets, vue.recherche), ou) ||
+        '<p class="notes-vide">Aucune idée ne correspond.</p>';
+    }
+    var projet = projetMontre('idees');
+    if (!projet) return '<p class="notes-vide">Aucune idée ici.</p>';
+    ou.projet = projet.cle;
+    var lignes = Core.sommaireIdees(idees, rangs, projet.cle);
+    if (vue.choix !== null) return listeDuChoix(vue.choix, lignes, Core.groupesIdees(idees, rangs, projet.cle, vue.choix), projet, ou);
+    var comptes = {};
+    idees.forEach(function (n) { if (n.etat === 'active') comptes[n.cible] = (comptes[n.cible] || 0) + 1; });
+    return sommaire('categories', projets, projet, comptes, lignes, gestionCategories() && projet !== SANS_PROJET);
+  }
+
+  // `gestes` : peut-on ranger ici ?
+  function sommaire(sorte, projets, projet, comptes, lignes, gestes) {
+    var r = RANGS[sorte];
     return (
-      rangeeFiltres('projet', 'tickets', 'backlog-projet', projet.cle, S.projets.map(function (p) {
+      rangeeFiltres('projet', r.contenu, 'backlog-projet', projet.cle, projets.map(function (p) {
         return { cle: p.cle, nom: p.nom, couleur: couleurProjet(p.cle), compte: comptes[p.cle] || 0 };
       })) +
       '<nav class="sommaire" aria-label="Sommaire">' + lignes.map(function (l) {
@@ -1220,16 +1244,16 @@
           ech(l.cle) + '"' + (l.couleur ? ' style="--teinte:' + ech(l.couleur) + '"' : '') + '>' +
           '<span class="sommaire-nom">' + ech(l.libelle) + '</span><span class="filtre-compte">' + l.compte + '</span></button>';
       }).join('') + '</nav>' +
-      '<div class="sommaire-gestes">' +
-      '<button type="button" data-action="categorie-nouvelle">+ Colonne</button>' +
-      '<button type="button" data-action="categories-ouvrir">Modifier les colonnes</button></div>'
+      (gestes ? '<div class="sommaire-gestes">' +
+        '<button type="button" data-action="categorie-nouvelle">+ ' + majuscule(r.nom) + '</button>' +
+        '<button type="button" data-action="famille-nouvelle">+ Famille</button>' +
+        '<button type="button" data-action="categories-ouvrir">Modifier les ' + r.nom + 's</button></div>' : '')
     );
   }
 
   // Ce que montre la ligne ouverte. Elle a pu disparaître au PC entre-temps : l'écran le dit.
-  function listeDuChoix(choix, lignes, tickets, projet, ou) {
+  function listeDuChoix(choix, lignes, groupes, projet, ou) {
     var ligne = lignes.filter(function (l) { return l.cle === choix; })[0];
-    var groupes = Core.groupesBacklog(tickets, S.colonnes, projet.cle, choix);
     ou.ditColonne = choix === 'dates' || choix === 'partages';
     ou.titre = ligne ? ligne.libelle : null;
     var rangement = /^[cf]:/.test(choix);
@@ -1237,24 +1261,27 @@
       '<div class="liste-tete">' +
       '<button type="button" class="liste-retour" data-action="retour" aria-label="Retour au sommaire">←</button>' +
       '<div><p class="carte-projet" style="--teinte:' + ech(couleurProjet(projet.cle)) + '">' + ech(projet.nom) + '</p>' +
-      '<h2>' + ech(ligne ? ligne.libelle : rangement ? 'Plus là' : choix === 'corbeille' ? 'Corbeille' : 'Partagés avec ce projet') +
+      '<h2>' + ech(ligne ? ligne.libelle : ABSENTES[choix] || 'Plus là') +
       (ligne ? ' <span class="filtre-compte">' + ligne.compte + '</span>' : '') + '</h2></div></div>' +
       (choix === 'corbeille' ? '<p class="explication">Ce qui est ici s\'efface au bout de 60 jours.</p>' : '') +
-      (groupesTickets(groupes, ou) || '<p class="notes-vide">' +
+      (groupesCartes(groupes, ou) || '<p class="notes-vide">' +
         (VIDES[choix] || (rangement && !ligne ? 'Elle a été supprimée ou renommée.' : 'Rien ici. « + », et tu écris.')) + '</p>')
     );
   }
 
   // Un groupe seul, du même nom que la liste, ne se redit pas.
-  function groupesTickets(groupes, ou) {
+  function groupesCartes(groupes, ou) {
     return groupes.map(function (g) {
       return '<section class="groupe-tickets' + (ou.partout ? ' groupe-cherche' : '') + '">' +
         (groupes.length === 1 && g.titre === ou.titre ? ''
           : '<h3 class="titre-groupe"' + (g.couleur ? ' style="--teinte:' + ech(g.couleur) + '"' : '') + '>' + ech(g.titre) +
             ' <span class="filtre-compte">' + g.tickets.length + '</span></h3>') +
-        g.tickets.map(function (t) { return carteTicket(t, ou); }).join('') + '</section>';
+        g.tickets.map(function (n) { return ou.carte(n, ou); }).join('') + '</section>';
     }).join('');
   }
+
+  // La place d'un rendez-vous à venir : il n'a pas de colonne.
+  var RENDEZ_VOUS = { libelle: 'Rendez-vous', couleur: 'ardoise' };
 
   // Le projet et la colonne se disent là où la liste ne les dit pas déjà. `ou.jour` : la page « Aujourd'hui »,
   // où la date passe en tête et où le rond devient « C'est fait ».
@@ -1262,10 +1289,8 @@
     var c = Core.colonneDe(t, ou.index);
     var fait = !!c && c.terminale;
     var jete = t.etat === 'corbeille';
-    var apercu = ou.trouve ? Core.apercuTrouve(t.texte, ou.trouve) : Core.apercuCarte(t.texte);
-    var ditProjet = !ou.partout && ou.ditProjet !== false && t.cible !== ou.projet;
+    var apercu = apercuDe(t, ou);
     var badge = Core.badgeTicket(t, fait || jete, ou.maintenant);
-    var liens = (t.liens || []).length;
     return (
       '<article class="carte-tache' + (t.prioritaire && !fait && !jete ? ' carte-tache-prioritaire' : '') +
       (fait ? ' carte-tache-faite' : '') + (t.uuid === S.montreNeuf ? ' carte-tache-neuve' : '') + (ou.jour ? ' carte-jour' : '') +
@@ -1274,22 +1299,43 @@
       (jete || ou.jour ? '' : '<button type="button" class="tache-rond" data-action="ticket-rond" data-uuid="' + ech(t.uuid) +
         '" aria-pressed="' + fait + '" aria-label="' + ech((fait ? 'Remettre à faire « ' : 'Terminer « ') + apercu.titre) +
         ' »"><span aria-hidden="true">✓</span></button>') +
-      '<button type="button" class="tache-corps" data-action="note-ouvrir" data-uuid="' + ech(t.uuid) + '" data-sorte="tickets">' +
-      '<span class="date-objet">' + ech(Core.dateHeure(t.modifie_le || t.cree_le)) + '</span>' +
-      (ou.jour && badge ? '<span class="carte-quand' + (badge.enRetard ? ' en-retard' : '') + '">' + ech(Core.dateEnMots(t, ou.maintenant)) + '</span>' : '') +
+      corpsCarte(t, 'tickets', ou, apercu, c || (ou.partout || ou.trouve ? RENDEZ_VOUS : null),
+        (ou.jour && badge ? '<span class="carte-quand' + (badge.enRetard ? ' en-retard' : '') + '">' + ech(Core.dateEnMots(t, ou.maintenant)) + '</span>' : ''),
+        (badge && !ou.jour ? '<span class="carte-date' + (badge.enRetard ? ' en-retard' : '') + '">' + ech(badge.texte) + '</span>' : '') +
+        // Sur « Aujourd'hui », le bloc « Rappels » le dit déjà.
+        (t.rappel && !ou.jour ? '<span class="carte-rappel" role="img" aria-label="Rappel sur l\'accueil du Cockpit"></span>' : '')) +
+      (ou.jour ? '<button type="button" class="tache-faire" data-action="ticket-rond" data-uuid="' + ech(t.uuid) + '" aria-pressed="' + fait +
+        '" aria-label="' + ech(motRond(fait) + ' : ' + apercu.titre) + '">' + motRond(fait) + '</button>' : '') + '</article>'
+    );
+  }
+
+  // La même, sans rond : une idée ne se termine pas.
+  function carteIdee(n, ou) {
+    return '<article class="carte-tache' + (n.uuid === S.montreNeuf ? ' carte-tache-neuve' : '') + '">' +
+      corpsCarte(n, 'idees', ou, apercuDe(n, ou), ou.place(n), '',
+        (n.epinglee ? '<span class="carte-epingle">Épinglée</span>' : '') +
+        (n.etat === 'archivee' && ou.ditColonne ? '<span class="carte-epingle">De côté</span>' : '')) + '</article>';
+  }
+
+  function apercuDe(n, ou) {
+    return ou.trouve ? Core.apercuTrouve(n.texte, ou.trouve) : Core.apercuCarte(n.texte);
+  }
+
+  // `c` : sa colonne ou sa catégorie ; `quand` et `plus` : ce que la carte dit d'autre, au-dessus et au-dessous.
+  function corpsCarte(n, sorte, ou, apercu, c, quand, plus) {
+    var ditProjet = !ou.partout && ou.ditProjet !== false && n.cible !== ou.projet;
+    var liens = (n.liens || []).length;
+    return (
+      '<button type="button" class="tache-corps" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) + '" data-sorte="' + sorte + '">' +
+      '<span class="date-objet">' + ech(Core.dateHeure(n.modifie_le || n.cree_le)) + '</span>' + quand +
       '<span class="carte-titre">' + ech(apercu.titre) + '</span>' +
       (apercu.suite ? '<span class="carte-suite">' + ech(apercu.suite) + '</span>' : '') +
       '<span class="carte-bas">' +
       (ditProjet
-        ? '<span class="carte-projet" style="--teinte:' + ech(couleurProjet(t.cible)) + '">' + ech(t.cible_nom) + '</span>' : '') +
-      (ou.ditColonne && (c || ou.partout || ou.trouve) ? '<span class="carte-colonne" style="--teinte:' + ech(c ? Core.teinteColonne(c) : '#34505A') + '">' +
-        ech(c ? Core.nomColonne(c) : 'Rendez-vous') + '</span>' : '') +
-      (badge && !ou.jour ? '<span class="carte-date' + (badge.enRetard ? ' en-retard' : '') + '">' + ech(badge.texte) + '</span>' : '') +
-      // Sur « Aujourd'hui », le bloc « Rappels » le dit déjà.
-      (t.rappel && !ou.jour ? '<span class="carte-rappel" role="img" aria-label="Rappel sur l\'accueil du Cockpit"></span>' : '') +
-      (liens ? '<span>' + pluriel(liens, 'lien') + '</span>' : '') + '</span></button>' +
-      (ou.jour ? '<button type="button" class="tache-faire" data-action="ticket-rond" data-uuid="' + ech(t.uuid) + '" aria-pressed="' + fait +
-        '" aria-label="' + ech(motRond(fait) + ' : ' + apercu.titre) + '">' + motRond(fait) + '</button>' : '') + '</article>'
+        ? '<span class="carte-projet" style="--teinte:' + ech(couleurProjet(n.cible)) + '">' + ech(n.cible_nom) + '</span>' : '') +
+      (ou.ditColonne && c ? '<span class="carte-colonne" style="--teinte:' + ech(Core.teinteColonne(c)) + '">' +
+        ech(Core.nomSitue(c, sorte === 'tickets' ? S.colonnes : rangsIdees())) + '</span>' : '') +
+      plus + (liens ? '<span>' + pluriel(liens, 'lien') + '</span>' : '') + '</span></button>'
     );
   }
 
@@ -1364,20 +1410,10 @@
     if (!choisie && r.date_nature === 'rdv') {
       return '<span class="choix-categorie choix-fixe" style="--teinte:#34505A">Rendez-vous</span>';
     }
-    var rangees = Core.rangeesColonnes(S.colonnes, S.cible);
-    function option(c) {
-      return '<option value="' + ech(c.uuid) + '"' + (c === choisie ? ' selected' : '') + '>' + ech(Core.nomColonne(c)) + '</option>';
-    }
     return (
       '<label class="choix-categorie" style="--teinte:' + ech(choisie ? Core.teinteColonne(choisie) : '#8A8F94') + '">' +
       '<select data-action="ticket-colonne" aria-label="Colonne"' + (r.date_nature === 'rdv' ? ' disabled' : '') + '>' +
-      (choisie ? '' : '<option value="">À faire</option>') +
-      rangees.familles.map(function (f) {
-        var options = f.colonnes.map(option).join('');
-        return rangees.familles.length === 1 && f.nom === null ? options
-          : '<optgroup label="' + ech(f.nom || 'Sans famille') + '">' + options + '</optgroup>';
-      }).join('') +
-      (rangees.fait ? option(rangees.fait) : '') +
+      (choisie ? '' : '<option value="">À faire</option>') + optionsRangees(S.colonnes, S.cible, choisie) +
       '<option value="nouvelle">+ Nouvelle colonne…</option></select></label>'
     );
   }
@@ -1546,8 +1582,7 @@
 
   // Ce que range l'écran du moment, et pour quel projet.
   function rangementMontre() {
-    return S.ecran === 'tickets' ? { sorte: 'colonnes', cible: projetMontre().cle }
-      : { sorte: 'categories', cible: S.vues.idees.montre.projet };
+    return { sorte: S.ecran === 'tickets' ? 'colonnes' : 'categories', cible: projetMontre(S.ecran).cle };
   }
 
   // -- Catégories d'idées et colonnes de tickets : la liste, un nom et une couleur, où va ce qu'elles
@@ -1555,26 +1590,23 @@
   var RANGS = {
     categories: {
       nom: 'catégorie', contenu: 'idees', max: Core.CATEGORIES_MAX,
-      siennes: categoriesDuProjet, autres: Core.categorieAccueil,
-      placeDe: function () { return categorieDe; },
-      teinte: teinte, dit: function (c) { return c.libelle; },
-      jumelle: function (siennes, f) { return Core.categorieDuNom(siennes, f.nom); },
+      // Celle qui reçoit par défaut.
+      autres: Core.categorieAccueil,
+      placeDe: function () { return Core.placeurIdees(S.categories); },
     },
     colonnes: {
       nom: 'colonne', contenu: 'tickets', max: Core.COLONNES_MAX,
-      siennes: function (cible) {
-        return S.colonnes.filter(function (c) { return c.cible === cible && c.etat !== 'supprimee'; });
-      },
-      // Celle qui reçoit par défaut : la première ordinaire.
       autres: function (colonnes) { return colonnes.filter(ordinaire)[0] || null; },
       placeDe: function () {
         var index = Core.indexColonnes(S.colonnes);
         return function (t) { return Core.colonneDe(t, index); };
       },
-      teinte: Core.teinteColonne, dit: Core.nomColonne,
-      jumelle: function (siennes, f) { return Core.colonneDuNom(siennes, f.nom, f.famille); },
     },
   };
+
+  function rangsDuProjet(sorte, cible) {
+    return S[sorte].filter(function (c) { return c.cible === cible && c.etat !== 'supprimee'; });
+  }
 
   // « Fait » ne se renomme pas et ne se supprime pas.
   function ordinaire(c) { return !c.terminale; }
@@ -1595,65 +1627,102 @@
     return pluriel(n, NOMS[RANGS[sorte].contenu]);
   }
 
-  // Ce que vaut le nom tapé : un nom déjà pris donne la catégorie qui le porte ; en renommer une ne
-  // les réunit pas toute seule.
+  // Ce que valent les noms tapés : un nom déjà pris donne la catégorie qui le porte ; en renommer une ne
+  // les réunit pas toute seule. `pourquoi` : ce qui manque encore pour que le bouton s'allume.
   function etatSaisie(f) {
+    if (f.quoi === 'famille-neuve') return etatFamilleNeuve(f);
     var nom = Core.nomPropre(f.nom);
+    var pourquoi = nom === '' ? 'Donne-lui un nom.' : '';
     if (f.quoi === 'famille') {
-      var prise = famillesDe(f.cible).filter(function (x) { return x !== f.ancienne && Core.replierTexte(x) === Core.replierTexte(nom); })[0];
+      var famille = familleVoulue(f.sorte, f.cible, nom, f.ancienne);
       return {
-        nom: prise || nom, bouton: 'Enregistrer', possible: nom !== '',
-        mot: prise ? '« ' + prise + ' » existe déjà : elles seront réunies.' : '',
+        nom: famille.nom, bouton: 'Enregistrer', possible: nom !== '', pourquoi: pourquoi,
+        mot: famille.connue ? '« ' + famille.nom + ' » existe déjà : elles seront réunies.' : '',
       };
     }
-    var jumelle = RANGS[f.sorte].jumelle(RANGS[f.sorte].siennes(f.cible), f);
+    var jumelle = Core.colonneDuNom(rangsDuProjet(f.sorte, f.cible), f.nom, f.famille);
     var modifiee = f.uuid ? categorieNommee(f.sorte, f.uuid) : null;
     var bouton = f.uuid ? 'Enregistrer' : 'Créer';
-    if (!jumelle || (modifiee && jumelle.uuid === f.uuid)) return { nom: nom, bouton: bouton, mot: '', possible: nom !== '' };
+    if (!jumelle || (modifiee && jumelle.uuid === f.uuid)) {
+      return { nom: nom, bouton: bouton, mot: '', possible: nom !== '', pourquoi: pourquoi };
+    }
     if (!f.uuid) {
       return {
-        nom: nom, bouton: 'Prendre celle-ci', existante: jumelle, possible: true,
+        nom: nom, bouton: 'Prendre celle-ci', existante: jumelle, possible: true, pourquoi: '',
         mot: '« ' + jumelle.libelle + ' » existe déjà : c\'est elle qui sera prise.',
       };
     }
     return {
-      nom: nom, bouton: bouton, possible: false,
-      mot: '« ' + jumelle.libelle + ' » existe déjà. Pour les réunir, supprime « ' + (modifiee ? modifiee.libelle : '') +
+      nom: nom, bouton: bouton, possible: false, pourquoi: '',
+      mot: '« ' + jumelle.libelle + ' » existe déjà' + (jumelle.famille ? ' dans « ' + jumelle.famille + ' »' : '') +
+        '. Pour les réunir, supprime « ' + (modifiee ? modifiee.libelle : '') +
         ' » et range ses ' + NOMS[RANGS[f.sorte].contenu] + 's dans « ' + jumelle.libelle + ' ».',
     };
   }
 
-  function famillesDe(cible) {
-    return Core.rangeesColonnes(S.colonnes, cible).familles.map(function (f) { return f.nom; }).filter(Boolean);
+  // Une famille n'existe que si une catégorie la porte : il en faut une, cochée ou écrite.
+  function etatFamilleNeuve(f) {
+    var r = RANGS[f.sorte];
+    var siennes = rangsDuProjet(f.sorte, f.cible).filter(ordinaire);
+    var famille = familleVoulue(f.sorte, f.cible, f.nom);
+    var neuve = Core.nomPropre(f.neuve);
+    var cochees = siennes.filter(function (c) { return f.cochees.indexOf(c.uuid) !== -1; });
+    var noms = siennes.filter(function (c) { return cochees.indexOf(c) !== -1 || (famille.connue && c.famille === famille.nom); })
+      .map(function (c) { return c.libelle; }).concat(neuve || []);
+    var plis = noms.map(Core.replierTexte);
+    var double = noms.filter(function (nom, i) { return plis.indexOf(plis[i]) !== i; })[0];
+    var pourquoi = !famille.nom ? 'Donne un nom à la famille.'
+      : cochees.length === 0 && !neuve ? 'Coche au moins une ' + r.nom + ', ou écris-en une nouvelle.'
+        : double ? 'Il y aurait deux « ' + double + ' » dans cette famille : ' + (cochees.length > 1 ? 'décoche-en une.' : 'change un des deux noms.')
+          : neuve && siennes.length >= r.max ? 'Un projet a ' + r.max + ' ' + r.nom + 's au plus : coche-en qui existent déjà.' : '';
+    return {
+      nom: famille.nom, connue: famille.connue, cochees: cochees, neuve: neuve, possible: pourquoi === '', pourquoi: pourquoi,
+      bouton: famille.connue ? 'Les y ranger' : 'Créer la famille',
+      mot: famille.connue ? '« ' + famille.nom + ' » existe déjà : elles la rejoindront.' : '',
+    };
+  }
+
+  function famillesDe(sorte, cible) {
+    return Core.rangeesColonnes(S[sorte], cible).familles.map(function (f) { return f.nom; }).filter(Boolean);
+  }
+
+  // Le nom qu'aura une famille : celui d'une qui existe, si c'est le même aux accents et aux majuscules près.
+  function familleVoulue(sorte, cible, brut, sauf) {
+    var nom = Core.famillePropre(brut);
+    var connue = nom && famillesDe(sorte, cible).filter(function (x) {
+      return x !== sauf && Core.replierTexte(x) === Core.replierTexte(nom);
+    })[0];
+    return { nom: connue || nom, connue: !!connue };
   }
 
   function feuilleHtml(f) {
     return f.quoi === 'date' ? feuilleDate(f) : f.quoi === 'liens' ? feuilleLiens(f)
-      : f.quoi === 'famille' ? feuilleFamille(f) : feuilleCategories(f);
+      : f.quoi === 'famille' ? feuilleFamille(f) : f.quoi === 'famille-neuve' ? feuilleFamilleNeuve(f) : feuilleCategories(f);
   }
 
   function feuilleCategories(f) {
     var r = RANGS[f.sorte];
-    var siennes = r.siennes(f.cible);
+    var siennes = rangsDuProjet(f.sorte, f.cible);
     if (f.quoi === 'liste') {
       var ligne = function (c) {
         var nb = activesDe(f.sorte, c).length;
         return '<button type="button" class="ligne-categorie" data-action="categorie-modifier" data-uuid="' + ech(c.uuid) +
-          '" style="--teinte:' + ech(r.teinte(c)) + '"><span class="ligne-categorie-nom">' + ech(c.libelle) + '</span>' +
+          '" style="--teinte:' + ech(Core.teinteColonne(c)) + '"><span class="ligne-categorie-nom">' + ech(c.libelle) + '</span>' +
           '<span class="ligne-categorie-compte">' + (nb === 0 ? 'vide' : nbDe(f.sorte, nb)) + '</span>' +
           '<span aria-hidden="true">›</span></button>';
       };
-      var familles = f.sorte === 'colonnes' ? Core.rangeesColonnes(S.colonnes, f.cible).familles : [];
+      var familles = Core.rangeesColonnes(S[f.sorte], f.cible).familles;
       return (
         '<div class="calque" data-action="feuille-fermer"><div class="feuille" data-stop="1">' +
         '<h3 class="feuille-titre">' + majuscule(r.nom) + 's de ' + ech((projetConnu(f.cible) || {}).nom || '') + '</h3>' +
-        (f.sorte === 'categories' ? siennes.map(ligne).join('') : familles.map(function (famille) {
+        familles.map(function (famille) {
           return (famille.nom !== null
             ? '<button type="button" class="ligne-famille" data-action="famille-modifier" data-cle="' + ech(famille.nom) + '">' +
               '<span>' + ech(famille.nom) + '</span><span class="ligne-famille-geste">Modifier la famille</span></button>'
             : familles.length > 1 ? '<p class="ligne-famille">Sans famille</p>' : '') + famille.colonnes.map(ligne).join('');
-        }).join('')) +
+        }).join('') +
         '<button type="button" class="bouton bouton-doux" data-action="categorie-nouvelle">+ Nouvelle ' + r.nom + '</button>' +
+        '<button type="button" class="bouton bouton-doux" data-action="famille-nouvelle">+ Nouvelle famille</button>' +
         '<button type="button" class="bouton bouton-fort" data-action="feuille-fermer">Fermer</button>' +
         '</div></div>'
       );
@@ -1665,7 +1734,7 @@
         '<div class="calque calque-haut"><div class="feuille" data-stop="1">' +
         '<h3 class="feuille-titre">' + (f.uuid ? 'Modifier la ' : 'Nouvelle ') + r.nom + '</h3>' +
         champNom(f, 'Nom de la ' + r.nom, saisie) +
-        (f.sorte === 'colonnes' ? choixFamille(f) : '') +
+        choixFamille(f) +
         '<div class="palette" role="group" aria-label="Couleur">' + Object.keys(Core.COULEURS).map(function (cle) {
           return '<button type="button" data-action="categorie-couleur" data-cle="' + cle + '" aria-label="' + cle +
             '" aria-pressed="' + (cle === f.couleur) + '" style="--teinte:' + Core.COULEURS[cle] + '"></button>';
@@ -1690,8 +1759,8 @@
       '<h3 class="feuille-titre">Supprimer « ' + ech(c ? c.libelle : '') + ' » ?</h3>' +
       '<p class="explication">Que faire de ' + (nb === 1 ? 'son ' + NOMS[r.contenu] : 'ses ' + nbDe(f.sorte, nb)) + ' ?</p>' +
       '<div class="destinations" role="radiogroup">' + autres.map(function (x) {
-        return destination(x.uuid, 'Dans « ' + r.dit(x) + ' »' + (x.famille && !x.terminale ? ' · ' + x.famille : ''),
-          f.vers === x.uuid, r.teinte(x));
+        return destination(x.uuid, 'Dans « ' + Core.nomColonne(x) + ' »' + (x.famille && !x.terminale ? ' · ' + x.famille : ''),
+          f.vers === x.uuid, Core.teinteColonne(x));
       }).join('') + destination('', 'À la corbeille', f.vers === null, null) + '</div>' +
       (deCote && recoit ? '<p class="explication">Celles de côté y restent, sous « ' + ech(recoit.libelle) + ' ».</p>' : '') +
       '<button type="button" class="bouton bouton-danger" data-action="categorie-supprimer-oui">Supprimer la ' + r.nom + '</button>' +
@@ -1710,20 +1779,32 @@
       '<p class="categorie-mot" id="categorie-mot">' + ech(saisie.mot) + '</p>';
   }
 
+  // Un bouton grisé dit pourquoi.
   function boutonValider(saisie) {
     return '<button type="button" class="bouton bouton-fort" id="categorie-valider" data-action="categorie-valider"' +
-      (saisie.possible ? '' : ' disabled') + '>' + saisie.bouton + '</button>';
+      (saisie.possible ? '' : ' disabled') + '>' + saisie.bouton + '</button>' +
+      '<p class="pourquoi" id="categorie-pourquoi">' + ech(saisie.pourquoi) + '</p>';
   }
 
-  // La famille d'une colonne : une qui existe, ou un nom neuf.
+  // Ce qu'on tape ou coche change le bouton et ce qu'il dit, sans redessiner : le clavier reste ouvert.
+  function repeindreSaisie() {
+    var saisie = etatSaisie(S.feuille);
+    var valider = document.getElementById('categorie-valider');
+    document.getElementById('categorie-mot').textContent = saisie.mot;
+    document.getElementById('categorie-pourquoi').textContent = saisie.pourquoi;
+    valider.textContent = saisie.bouton;
+    valider.disabled = !saisie.possible;
+  }
+
+  // La famille d'une colonne ou d'une catégorie : une qui existe, ou un nom neuf.
   function choixFamille(f) {
-    var familles = famillesDe(f.cible);
+    var familles = famillesDe(f.sorte, f.cible);
     if (f.familleNeuve) {
       return '<input class="champ champ-famille" id="colonne-famille" autocomplete="off" maxlength="40" ' +
         'placeholder="Nom de la famille" aria-label="Nom de la famille" value="' + ech(f.famille) + '">';
     }
     return (
-      '<select class="champ champ-famille" data-action="colonne-famille" aria-label="Famille de la colonne">' +
+      '<select class="champ champ-famille" data-action="colonne-famille" aria-label="Famille de la ' + RANGS[f.sorte].nom + '">' +
       '<option value="">Sans famille</option>' + familles.map(function (nom) {
         return '<option value="' + ech(nom) + '"' + (nom === f.famille ? ' selected' : '') + '>Famille « ' + ech(nom) + ' »</option>';
       }).join('') + '<option value="+">+ Nouvelle famille…</option></select>'
@@ -1732,19 +1813,45 @@
 
   function feuilleFamille(f) {
     var saisie = etatSaisie(f);
+    var r = RANGS[f.sorte];
     return (
       '<div class="calque calque-haut"><div class="feuille" data-stop="1">' +
       '<h3 class="feuille-titre">Modifier la famille</h3>' + champNom(f, 'Nom de la famille', saisie) + boutonValider(saisie) +
       '<button type="button" class="bouton bouton-danger" data-action="famille-supprimer">Supprimer la famille</button>' +
-      '<p class="explication">La supprimer garde ses colonnes et leurs tickets.</p>' +
+      '<p class="explication">La supprimer garde ses ' + r.nom + 's et leurs ' + NOMS[r.contenu] + 's.</p>' +
       '<button type="button" class="bouton bouton-doux" data-action="feuille-retour">Annuler</button>' +
       '</div></div>'
     );
   }
 
-  function destination(cle, texte, choisie, couleur) {
-    return '<button type="button" class="destination" role="radio" aria-checked="' + choisie +
-      '" data-action="categorie-vers" data-cle="' + ech(cle) + '"' + (couleur ? ' style="--teinte:' + ech(couleur) + '"' : '') +
+  function feuilleFamilleNeuve(f) {
+    var saisie = etatSaisie(f);
+    var nom = RANGS[f.sorte].nom;
+    var invite = 'Une nouvelle ' + nom + ' (facultatif)';
+    var familles = Core.rangeesColonnes(S[f.sorte], f.cible).familles;
+    return (
+      '<div class="calque calque-haut"><div class="feuille" data-stop="1">' +
+      '<h3 class="feuille-titre">Nouvelle famille</h3>' + champNom(f, 'Nom de la famille', saisie) +
+      '<p class="explication">Ce qu\'elle range :</p>' +
+      (familles.length === 0 ? '' : '<div class="destinations cases-famille" role="group" aria-label="' + majuscule(nom) + 's à y ranger">' +
+        familles.map(function (famille) {
+          return famille.colonnes.map(function (c) {
+            return destination(c.uuid, c.libelle + (c.famille ? ' · ' + c.famille : ''), f.cochees.indexOf(c.uuid) !== -1,
+              Core.teinteColonne(c), true);
+          }).join('');
+        }).join('') + '</div>') +
+      '<input class="champ" id="famille-contenu" autocomplete="off" maxlength="80" placeholder="' + invite + '" aria-label="' + invite +
+      '" value="' + ech(f.neuve) + '">' +
+      boutonValider(saisie) +
+      '<button type="button" class="bouton bouton-doux" data-action="feuille-retour">Annuler</button>' +
+      '</div></div>'
+    );
+  }
+
+  // `multiple` : on en coche plusieurs ; sinon, une seule.
+  function destination(cle, texte, choisie, couleur, multiple) {
+    return '<button type="button" class="destination" role="' + (multiple ? 'checkbox' : 'radio') + '" aria-checked="' + choisie +
+      '" data-action="' + (multiple ? 'famille-case' : 'categorie-vers') + '" data-cle="' + ech(cle) + '"' + (couleur ? ' style="--teinte:' + ech(couleur) + '"' : '') +
       '>' + ech(texte) + '</button>';
   }
 
@@ -2613,7 +2720,7 @@
     } else if (S.ecran === 'echanges') {
       refermer();
     } else if (listeOuverte()) {
-      var vue = S.vues.tickets;
+      var vue = S.vues[S.ecran];
       // Une recherche par-dessus la liste se referme d'abord.
       if (vue.recherche.trim()) vue.recherche = '';
       else vue.choix = null;
@@ -2648,32 +2755,29 @@
   function ouvrirNote(note, neuf, sorte) {
     if (!estDessus()) S.sorte = sorte || (S.vues[S.ecran] && S.ecran !== 'jour' ? S.ecran : 'notes');
     if (S.vues[S.ecran]) S.vues[S.ecran].defilement = window.scrollY;
-    // Au retour, elle doit se voir : pas sous « Archivées » ni « De côté ».
-    if (!note) S.vues[S.sorte].rangees = false;
+    var vue = S.vues[S.sorte];
+    // Au retour, elle doit se voir : pas sous « Archivées ».
+    if (!note) vue.rangees = false;
     var idee = S.sorte === 'idees';
     var ticket = S.sorte === 'tickets';
-    // Une page blanche ouverte depuis un projet filtré naît dans ce projet, et une idée dans la
-    // catégorie filtrée. Sans filtre, une idée va dans le projet par défaut.
-    var montre = S.vues[S.sorte].montre;
-    var projet = ticket ? projetMontre() : projetConnu(montre.projet) || (idee ? projetDesIdees() : null);
+    // Une page blanche naît dans le projet qu'on regarde. Une idée ou un ticket, dans la ligne ouverte.
+    var projet = ticket ? projetMontre('tickets')
+      : idee ? projetConnu((projetMontre('idees') || {}).cle) || projetDesIdees() : projetConnu(vue.montre);
+    var choix = vue.recherche.trim() ? null : vue.choix;
     S.edition = note ? note.uuid : Core.uuid();
     S.texte = S.garde = S.plusLong = !note ? '' : titree() ? Core.texteIdee(note.texte) : note.texte;
     S.cible = note ? note.cible || null : projet ? projet.cle : null;
     S.cibleNom = note ? note.cible_nom || '' : projet ? projet.nom : '';
     var siennes = idee ? categoriesDuProjet(S.cible) : [];
     var categorie = !idee ? null : note ? categorieDe(note)
-      : siennes.filter(function (c) { return c.uuid === montre.categorie; })[0] || Core.categorieAccueil(siennes);
+      : Core.colonneDesignee(siennes, S.cible, choix) || Core.categorieAccueil(siennes);
     S.categorie = categorie && categorie.uuid;
     S.naissance = {
       date: Core.dateISO(), cree_le: titree() ? new Date().toISOString() : Core.horodatage(),
       epinglee: false, cible: S.cible, cible_nom: S.cibleNom,
     };
     if (idee) Object.assign(S.naissance, placeCategorie(categorie));
-    if (ticket && !note) {
-      var vue = S.vues.tickets;
-      var colonne = Core.colonneDuNeuf(S.colonnes, S.cible, vue.recherche.trim() ? null : vue.choix);
-      Object.assign(S.naissance, reglagesNeufs(colonne));
-    }
+    if (ticket && !note) Object.assign(S.naissance, reglagesNeufs(Core.colonneDuNeuf(S.colonnes, S.cible, choix)));
     if (ticket) S.reglages = reglagesDe(note || S.naissance);
     S.etatOuvert = note ? note.etat : 'active';
     S.ouvertLe = note ? note.modifie_le : null;
@@ -2908,7 +3012,7 @@
       ? fileNote.then(function () { return changerEtat('corbeille', VIDEES[S.sorte]); })
       : garderNote().then(function (garde) {
         if (!garde) throw new Error('ton texte est toujours là, copie-le avant de fermer.');
-        var neuf = S.sorte === 'tickets' && S.neuf ? noteDe(S.edition) : null;
+        var neuf = titree() && S.neuf ? noteDe(S.edition) : null;
         if (neuf) situerNeuf(neuf);
         quitterNote();
         if (neuf) montrerNeuf(neuf.uuid);
@@ -2925,23 +3029,27 @@
     });
   }
 
-  // Un ticket neuf se montre une fois fermé : dans la liste d'où il vient si elle le contient, sinon dans
-  // tout son projet, colonnes dépliées.
-  function situerNeuf(t) {
-    var vue = S.vues.tickets;
-    if (!projetMontre()) return;
+  // Une idée ou un ticket neuf se montre une fois fermé : dans la liste d'où il vient si elle le contient,
+  // sinon dans tout son projet, colonnes dépliées.
+  function situerNeuf(n) {
+    var sorte = S.sorte;
+    var vue = S.vues[sorte];
+    if (!projetMontre(sorte)) return;
     function contient(choix) {
-      return Core.groupesBacklog(visibles(S.tickets), S.colonnes, projetMontre().cle, choix)
-        .some(function (g) { return g.tickets.indexOf(t) !== -1; });
+      var cle = projetMontre(sorte).cle;
+      return (sorte === 'tickets' ? Core.groupesBacklog(visibles(S.tickets), S.colonnes, cle, choix)
+        : Core.groupesIdees(ideesMontrees(), rangsIdees(), cle, choix)).some(function (g) {
+        return g.tickets.some(function (x) { return x.uuid === n.uuid; });
+      });
     }
     if (vue.recherche.trim() === '' && vue.choix !== null && contient(vue.choix)) return;
     if (vue.choix === null) vue.hautSommaire = vue.recherche.trim() ? 0 : vue.defilement;
     vue.recherche = '';
-    if (t.cible !== projetMontre().cle) {
-      choisirProjet(t.cible);
+    if (n.cible !== projetMontre(sorte).cle) {
+      choisirProjet(sorte, n.cible);
       vue.hautSommaire = 0;
     }
-    vue.choix = contient('fait') ? 'fait' : 'tout';
+    vue.choix = sorte === 'tickets' && contient('fait') ? 'fait' : 'tout';
   }
 
   // Au milieu de l'écran, entouré quelques secondes.
@@ -2979,7 +3087,7 @@
     arreterDictee();
     lireSaisie();
     var depart = S.edition;
-    var projet = projetConnu(S.cible) || (sorte === 'idees' ? projetDesIdees() : projetMontre());
+    var projet = projetConnu(S.cible) || (sorte === 'idees' ? projetDesIdees() : projetMontre('tickets'));
     var naissance = Object.assign({
       date: Core.dateISO(), cree_le: new Date().toISOString(), epinglee: false,
       cible: projet ? projet.cle : null, cible_nom: projet ? projet.nom : '',
@@ -3021,10 +3129,9 @@
 
   // Au retour, c'est sa liste qui se montre.
   function ouvrirDans(sorte, objet, neuf) {
-    S.vues[sorte].rangees = false;
     S.sorte = sorte;
     S.dessous = sorte;
-    if (sorte === 'tickets') choisirProjet(objet.cible);
+    choisirProjet(sorte, objet.cible);
     ouvrirNote(objet, neuf);
   }
 
@@ -3069,16 +3176,20 @@
   // `pourOuvert` : l'idée ou le ticket ouvert la prend aussitôt.
   function nouvelleCategorie(sorte, cible, pourOuvert) {
     var r = RANGS[sorte];
-    if (r.siennes(cible).length >= r.max) {
+    if (rangsDuProjet(sorte, cible).length >= r.max) {
       signalerErreur('Un projet a ' + r.max + ' ' + r.nom + 's au plus.');
       if (pourOuvert) render();
       return;
     }
-    var voisine = pourOuvert && sorte === 'colonnes' ? colonneOuverte() : null;
+    var voisine = !pourOuvert ? null : sorte === 'colonnes' ? colonneOuverte() : categorieNommee(sorte, S.categorie);
     poserFeuille({
       quoi: 'saisie', sorte: sorte, cible: cible, nom: '', couleur: 'sauge', famille: (voisine && voisine.famille) || '',
       pourOuvert: pourOuvert, retour: S.feuille,
     });
+  }
+
+  function nouvelleFamille(sorte, cible) {
+    poserFeuille({ quoi: 'famille-neuve', sorte: sorte, cible: cible, nom: '', cochees: [], neuve: '', retour: S.feuille });
   }
 
   function modifierCategorie(sorte, uuid) {
@@ -3101,9 +3212,8 @@
   // La même, ou celle qu'on vient de créer : dans ce qui est ouvert, ou choisie dans la liste.
   function prendreCategorie(c, f) {
     if (f.pourOuvert) (f.sorte === 'colonnes' ? changerColonne : changerCategorie)(c);
-    else if (!f.retour && f.sorte === 'categories') S.vues.idees.categorie = c.uuid;
     poserFeuille(f.retour || null);
-    if (f.sorte === 'colonnes' && !f.pourOuvert && !f.retour) ouvrirListe('c:' + c.uuid);
+    if (!f.pourOuvert && !f.retour) ouvrirListe('c:' + c.uuid);
     echanger();
   }
 
@@ -3113,11 +3223,13 @@
     var saisie = etatSaisie(f);
     if (!saisie.possible || categorieEnCours) return;
     if (f.quoi === 'famille') return renommerFamille(f, saisie.nom);
+    if (f.quoi === 'famille-neuve') return creerFamille(f, saisie);
     if (saisie.existante) return prendreCategorie(saisie.existante, f);
     var avant = f.uuid ? categorieNommee(f.sorte, f.uuid) : null;
     if (f.uuid && !avant) return categorieDisparue(f.sorte);
-    var champs = { libelle: saisie.nom, couleur: f.couleur };
-    if (f.sorte === 'colonnes') champs.famille = Core.nomPropre(f.famille) || null;
+    var champs = { libelle: saisie.nom, couleur: f.couleur, famille: familleVoulue(f.sorte, f.cible, f.famille).nom };
+    // ⚠️ Pas encore connue ici et pas choisie : ne rien en dire, un `null` effacerait celle du PC.
+    if (avant && avant.famille === undefined && champs.famille === null) delete champs.famille;
     if (avant && Object.keys(champs).every(function (cle) { return avant[cle] === champs[cle]; })) return poserFeuille(f.retour);
     categorieEnCours = true;
     Store.demanderPersistance();
@@ -3143,14 +3255,14 @@
     var r = RANGS[sorte];
     if (categorieEnCours) return;
     if (!c) return categorieDisparue(sorte);
-    var autres = r.siennes(c.cible).filter(function (x) { return x.uuid !== c.uuid; });
+    var autres = rangsDuProjet(sorte, c.cible).filter(function (x) { return x.uuid !== c.uuid; });
     if (!autres.some(ordinaire)) return signalerErreur('Un projet garde toujours une ' + r.nom + '.');
     var recoit = autres.filter(function (x) { return x.uuid === vers; })[0] || r.autres(autres);
     var portees = activesDe(sorte, c);
     var jetees = vers === null ? portees : [];
     var suite = portees.length === 0 ? '' : portees.length === 1 ? ' Son ' + NOMS[r.contenu] + ' est '
       : ' Ses ' + nbDe(sorte, portees.length) + ' sont ';
-    if (suite) suite += jetees.length > 0 ? 'à la corbeille.' : 'dans « ' + r.dit(recoit) + ' ».';
+    if (suite) suite += jetees.length > 0 ? 'à la corbeille.' : 'dans « ' + Core.nomColonne(recoit) + ' ».';
     categorieEnCours = true;
     ecrireCategorie(sorte, c.uuid, { etat: 'supprimee', vers: recoit.uuid })
       .then(function () { return changerEtats(r.contenu, jetees, 'active', 'corbeille'); })
@@ -3181,23 +3293,44 @@
     }, Promise.resolve());
   }
 
-  // Une famille n'est qu'un nom porté par ses colonnes : la changer les réécrit toutes.
-  function colonnesDeFamille(cible, nom) {
-    return RANGS.colonnes.siennes(cible).filter(function (c) { return !c.terminale && (c.famille || null) === nom; });
+  // Une famille n'est qu'un nom porté par ses colonnes ou ses catégories : la changer les réécrit toutes.
+  function rangsDeFamille(f) {
+    return rangsDuProjet(f.sorte, f.cible).filter(function (c) { return ordinaire(c) && (c.famille || null) === f.ancienne; });
   }
 
-  function ecrireFamille(colonnes, nom) {
-    return colonnes.reduce(function (suite, c) {
+  function ecrireFamille(sorte, rangs, nom) {
+    return rangs.reduce(function (suite, c) {
       return suite.then(function () {
-        return categorieNommee('colonnes', c.uuid) ? ecrireCategorie('colonnes', c.uuid, { famille: nom }) : null;
+        return categorieNommee(sorte, c.uuid) ? ecrireCategorie(sorte, c.uuid, { famille: nom }) : null;
       });
     }, Promise.resolve());
+  }
+
+  function creerFamille(f, saisie) {
+    categorieEnCours = true;
+    Store.demanderPersistance();
+    ecrireFamille(f.sorte, saisie.cochees.filter(function (c) { return c.famille !== saisie.nom; }), saisie.nom)
+      .then(function () {
+        return saisie.neuve === '' ? null : ecrireCategorie(f.sorte, Core.uuid(),
+          { libelle: saisie.neuve, couleur: 'sauge', famille: saisie.nom }, { cible: f.cible, cree_le: new Date().toISOString() });
+      })
+      .then(function () {
+        poserFeuille(f.retour || null);
+        signaler('Famille « ' + saisie.nom + ' » ' + (saisie.connue ? 'complétée.' : 'créée.'));
+        // Le sommaire peut être plus haut que l'écran.
+        [].forEach.call(racine().querySelectorAll('.sommaire-famille'), function (ligne) {
+          if (ligne.dataset.cle === 'f:' + saisie.nom) ligne.scrollIntoView({ block: 'center' });
+        });
+        echanger();
+      })
+      .catch(signalerSouci)
+      .then(function () { categorieEnCours = false; });
   }
 
   function renommerFamille(f, nom) {
     if (nom === f.ancienne) return poserFeuille(f.retour);
     categorieEnCours = true;
-    ecrireFamille(colonnesDeFamille(f.cible, f.ancienne), nom)
+    ecrireFamille(f.sorte, rangsDeFamille(f), nom)
       .then(function () {
         poserFeuille(f.retour);
         echanger();
@@ -3206,17 +3339,17 @@
       .then(function () { categorieEnCours = false; });
   }
 
-  // Ses colonnes et leurs tickets restent, sans famille.
+  // Ce qu'elle rangeait reste, sans famille.
   function supprimerFamille() {
     var f = S.feuille;
     if (categorieEnCours) return;
-    var siennes = colonnesDeFamille(f.cible, f.ancienne);
+    var siennes = rangsDeFamille(f);
     categorieEnCours = true;
-    ecrireFamille(siennes, null)
+    ecrireFamille(f.sorte, siennes, null)
       .then(function () {
         poserFeuille(f.retour);
-        signaler('Famille « ' + f.ancienne + ' » supprimée. Ses colonnes restent.', '', function () {
-          ecrireFamille(siennes, f.ancienne).then(function () {
+        signaler('Famille « ' + f.ancienne + ' » supprimée. Ses ' + RANGS[f.sorte].nom + 's restent.', '', function () {
+          ecrireFamille(f.sorte, siennes, f.ancienne).then(function () {
             render();
             echanger();
           }).catch(signalerSouci);
@@ -3230,16 +3363,20 @@
   // ---- Les tickets (24-12-2026) : terminer, ranger, dater, marquer, lier ----
 
   function ouvrirListe(choix) {
-    S.vues.tickets.hautSommaire = window.scrollY;
-    S.vues.tickets.choix = choix;
+    var vue = S.vues[S.ecran];
+    vue.hautSommaire = window.scrollY;
+    vue.choix = choix;
     render();
     window.scrollTo(0, 0);
     accorderHistorique();
   }
 
-  function choisirProjet(cle) {
-    S.backlogProjet = cle;
-    Store.ecrireMeta('backlog_projet', cle).catch(function () {});
+  function choisirProjet(sorte, cle) {
+    if (sorte === 'idees') S.vues.idees.projet = cle;
+    else {
+      S.backlogProjet = cle;
+      Store.ecrireMeta('backlog_projet', cle).catch(function () {});
+    }
     repeindreListe();
   }
 
@@ -4367,8 +4504,8 @@
     var action = el.dataset.action;
 
     if (action === 'onglet') {
-      // Un second appui sur « Backlog » ramène au sommaire.
-      if (S.ecran === el.dataset.cible && listeOuverte()) S.vues.tickets.choix = null;
+      // Un second appui sur « Backlog » ou « Idées » ramène au sommaire.
+      if (S.ecran === el.dataset.cible && listeOuverte()) S.vues[S.ecran].choix = null;
       S.ecran = el.dataset.cible;
       render();
       window.scrollTo(0, 0);
@@ -4415,10 +4552,6 @@
       ficheEnNote();
     } else if (action === 'notes-filtre') {
       S.vues[S.ecran][S.vues[S.ecran].recherche.trim() ? 'projetCherche' : 'projet'] = el.dataset.cle || null;
-      S.vues[S.ecran].categorie = null;
-      repeindreListe();
-    } else if (action === 'idees-categorie') {
-      S.vues.idees.categorie = el.dataset.cle || null;
       repeindreListe();
     } else if (action === 'notes-archives') {
       S.vues[S.ecran].rangees = el.dataset.cle === 'archivee';
@@ -4441,7 +4574,7 @@
     } else if (action === 'categorie-supprimer') {
       var genre = S.feuille.sorte;
       var visee = categorieNommee(genre, S.feuille.uuid);
-      var restantes = visee ? RANGS[genre].siennes(visee.cible).filter(function (c) { return c.uuid !== visee.uuid; }) : [];
+      var restantes = visee ? rangsDuProjet(genre, visee.cible).filter(function (c) { return c.uuid !== visee.uuid; }) : [];
       if (restantes.some(ordinaire) && activesDe(genre, visee).length > 0) {
         poserFeuille({
           quoi: 'suppression', sorte: genre, cible: visee.cible, uuid: visee.uuid, vers: RANGS[genre].autres(restantes).uuid,
@@ -4459,12 +4592,23 @@
       supprimerCategorie(f.sorte, categorieNommee(f.sorte, f.uuid), f.vers);
     } else if (action === 'famille-modifier') {
       poserFeuille({
-        quoi: 'famille', sorte: 'colonnes', cible: S.feuille.cible, ancienne: el.dataset.cle, nom: el.dataset.cle, retour: S.feuille,
+        quoi: 'famille', sorte: S.feuille.sorte, cible: S.feuille.cible, ancienne: el.dataset.cle, nom: el.dataset.cle, retour: S.feuille,
       });
+    } else if (action === 'famille-nouvelle') {
+      var la = S.feuille || rangementMontre();
+      nouvelleFamille(la.sorte, la.cible);
+    } else if (action === 'famille-case') {
+      var cochee = S.feuille.cochees.indexOf(el.dataset.cle) !== -1;
+      S.feuille.cochees = cochee ? S.feuille.cochees.filter(function (uuid) { return uuid !== el.dataset.cle; })
+        : S.feuille.cochees.concat(el.dataset.cle);
+      el.setAttribute('aria-checked', String(!cochee));
+      repeindreSaisie();
+      // Le clavier du nom couvre le bas de la fenêtre, donc le bouton.
+      if (champActif()) document.activeElement.blur();
     } else if (action === 'famille-supprimer') {
       supprimerFamille();
     } else if (action === 'backlog-projet') {
-      choisirProjet(el.dataset.cle);
+      choisirProjet(S.ecran, el.dataset.cle);
     } else if (action === 'backlog-choix') {
       ouvrirListe(el.dataset.cle);
     } else if (action === 'ticket-rond') {
@@ -4765,6 +4909,9 @@
   }
 
   // Une fois tout chargé. Une fiche à moitié remplie, revenue à l'ouverture, reste devant.
+  // Les champs d'une petite fenêtre, et ce qu'ils y remplissent.
+  var CHAMPS_FEUILLE = { 'categorie-nom': 'nom', 'colonne-famille': 'famille', 'famille-contenu': 'neuve' };
+
   function repondreDemande() {
     var occupe = estDessus();
     return prendrePartages().then(function (notes) {
@@ -4811,9 +4958,11 @@
     // remontait pas (certains claviers virtuels), la ligne naîtrait simplement sans puce :
     // rien ne casse.
     racine().addEventListener('keydown', function (e) {
-      if ((e.target.id === 'categorie-nom' || e.target.id === 'colonne-famille') && e.key === 'Enter') {
+      if (CHAMPS_FEUILLE[e.target.id] && e.key === 'Enter') {
         e.preventDefault();
-        validerCategorie();
+        // Il manque encore quelque chose : le clavier s'en va, on voit quoi.
+        if (etatSaisie(S.feuille).possible) validerCategorie();
+        else e.target.blur();
         return;
       }
       if (e.target.id === 'ticket-heure' && e.key === 'Enter') {
@@ -4935,12 +5084,10 @@
         champ.blur();
         lireSaisie();
         var voulue = categoriesDuProjet(S.cible).filter(function (c) { return c.uuid === champ.value; })[0];
-        if (champ.value === 'nouvelle') nouvelleCategorie('categories', S.cible, true);
-        else if (voulue) changerCategorie(voulue);
-        else {
-          render();
-          signalerErreur('Cette catégorie n\'est plus là : elle a été supprimée sur le PC.');
-        }
+        if (champ.value === 'nouvelle') return nouvelleCategorie('categories', S.cible, true);
+        if (voulue) changerCategorie(voulue);
+        render();
+        if (!voulue) signalerErreur('Cette catégorie n\'est plus là : elle a été supprimée sur le PC.');
       } else if (quoi === 'ticket-colonne') {
         champ.blur();
         lireSaisie();
@@ -4993,12 +5140,9 @@
         document.getElementById('date-valider').disabled = !dateEntiere(S.feuille);
         return;
       }
-      if (champ.id === 'categorie-nom' || champ.id === 'colonne-famille') {
-        S.feuille[champ.id === 'categorie-nom' ? 'nom' : 'famille'] = champ.value;
-        var saisie = etatSaisie(S.feuille);
-        document.getElementById('categorie-mot').textContent = saisie.mot;
-        document.getElementById('categorie-valider').textContent = saisie.bouton;
-        document.getElementById('categorie-valider').disabled = !saisie.possible;
+      if (CHAMPS_FEUILLE[champ.id]) {
+        S.feuille[CHAMPS_FEUILLE[champ.id]] = champ.value;
+        repeindreSaisie();
         return;
       }
       if (champ.id === 'liaison-code') {
@@ -5098,7 +5242,19 @@
       }).catch(function (e) {
         signalerErreur(REPRISES[sorte][0] + ' illisibles sur ce téléphone : ' + String((e && e.message) || e));
       });
-    }, Promise.resolve());
+    }, Promise.resolve()).then(reprendreFamilles).catch(function () {});
+  }
+
+  // La v37 ne gardait pas la famille d'une catégorie : elle est dans ce même fichier. Sans elle, l'écran
+  // attendrait que le PC en écrive un autre.
+  function reprendreFamilles() {
+    return Store.listerNotes('categories').then(function (ici) {
+      if (!ici.some(function (c) { return c.famille === undefined; })) return null;
+      return Store.lireReferentiel('backlogs').then(function (texte) {
+        var lu = texte ? Core.parseReferentiel(texte) : null;
+        return lu && lu.ok && lu.categories ? Store.completerFamilles(lu.categories) : null;
+      });
+    });
   }
 
   // Tout ce qui est tapé, note ou fiche, passe au stockage.

@@ -11,7 +11,7 @@
 // copie et la mise à jour ne parvient jamais au téléphone — le piège de développement le
 // plus coûteux de ce genre d'application. `mobile/publier.ps1` refuse de publier tant que
 // cette version n'a pas changé.
-var CACHE = 'cockpit-notes-v37';
+var CACHE = 'cockpit-notes-v38';
 // ⚠ Jamais effacé par une mise à jour, et jamais nommé `cockpit-notes-…` : l'application lit sa version
 // dans le nom de l'autre.
 var PARTAGES = 'cockpit-partages';

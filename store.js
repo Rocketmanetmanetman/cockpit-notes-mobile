@@ -121,6 +121,8 @@
   var NAISSANCES = {
     notes: { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
     idees: { genre: 'note', charge: null, epinglee: false, etat: 'active', transmis_le: '' },
+    // ⚠️ Pas de `famille` ici : la donner d'office, à la première correction, à une catégorie d'avant la v38
+    // effacerait celle qu'elle a au PC.
     categories: { etat: 'active', vers: null, transmis_le: '' },
     tickets: { etat: 'active', transmis_le: '' },
     colonnes: { etat: 'active', vers: null, famille: null, terminale: false, transmis_le: '' },
@@ -177,6 +179,10 @@
 
   function adopterCategories(recues) {
     return adopter('categories', function (locales) { return Core.fusionnerCategories(locales, recues); });
+  }
+
+  function completerFamilles(recues) {
+    return adopter('categories', function (locales) { return Core.completerFamilles(locales, recues); });
   }
 
   function adopterTickets(recus) {
@@ -268,6 +274,7 @@
     adopterNotes: adopterNotes,
     adopterIdees: adopterIdees,
     adopterCategories: adopterCategories,
+    completerFamilles: completerFamilles,
     adopterTickets: adopterTickets,
     adopterColonnes: adopterColonnes,
     enregistrerReferentiel: enregistrerReferentiel,

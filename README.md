@@ -1,7 +1,7 @@
 # `mobile/` — l'application de notes du téléphone
 
 Les notes, les idées et les tickets du Cockpit sur le téléphone : les mêmes que sur le PC, corrigés des
-deux côtés, avec leurs catégories et leurs colonnes. Et les courses. L'application vit **dans ce dépôt** et se
+deux côtés, avec leurs catégories, leurs colonnes et leurs familles. Et les courses. L'application vit **dans ce dépôt** et se
 publie par **GitHub Pages**. Le pont avec le PC est **un dossier** Google Drive. L'application
 ne parle qu'à **un relais privé**, un petit script qui lit et dépose des fichiers dans ce seul
 dossier, et seulement après avoir collé un code de liaison sur le téléphone. Sans liaison,
@@ -175,7 +175,8 @@ alphabétique des noms est l'ordre chronologique).
       "couleur": "ocre",
       "etat": "active",
       "vers": null,
-      "modifie_le": "AAAA-MM-JJTHH:MM:SS.mmmZ"
+      "modifie_le": "AAAA-MM-JJTHH:MM:SS.mmmZ",
+      "famille": "Musique"
     }
   ]
 }
@@ -187,8 +188,11 @@ notes déjà envoyées : le PC compare les heures, il ne crée jamais de doublon
 et 2, d'avant le 23-12-2026, n'avaient pas les trois derniers champs ; un lot sans idée part
 encore en version 3, sans la liste `idees`, et un lot sans catégorie en version 4. Une idée a
 toujours un projet ; son `etat` vaut `active`, `de_cote` ou `corbeille`. Une catégorie n'est
-envoyée que créée, renommée, recolorée ou supprimée ici ; `couleur` est une des douze clés du PC,
-`etat` vaut `active` ou `supprimee`, et `vers` désigne alors celle où vont ses idées.
+envoyée que créée, renommée, recolorée, changée de famille ou supprimée ici ; `couleur` est une des douze clés du PC,
+`etat` vaut `active` ou `supprimee`, et `vers` désigne alors celle où vont ses idées. `famille` : son nom,
+quarante signes au plus, ou `null` si la catégorie n'en a pas. ⚠️ Absente, elle veut dire « ce téléphone ne
+la connaît pas » : le PC garde la sienne. Une famille n'est rien d'autre que ce nom, porté par ses catégories ;
+le même nom de catégorie peut servir une fois par famille.
 
 **PC → téléphone.** `projets.json` (`format: "cockpit-projets"`), `backlogs.json`
 (`cockpit-backlogs`) et `notes.json` (`cockpit-notes`), version 1, réécrits à chaque
@@ -196,7 +200,7 @@ génération. `notes.json` porte les notes actives et archivées en entier, et l
 à `{ uuid, modifie_le }`. Une note absente du fichier n'est **jamais** effacée du téléphone.
 `backlogs.json` porte les idées de la même façon (`idees`, `idees_de_cote`, `idees_corbeille`), et
 `idees_effacees` : celles supprimées pour de bon au PC, seules à disparaître du téléphone. Chaque
-catégorie y porte `uuid`, `modifie_le` et `cle_couleur` ; `categories_effacees` dit où sont allées les
+catégorie y porte `uuid`, `modifie_le`, `cle_couleur` et `famille`, dans l'ordre d'affichage du PC ; `categories_effacees` dit où sont allées les
 idées de celles supprimées. Sans cette liste, le PC est trop ancien : le téléphone ne propose alors
 ni d'en créer ni d'en modifier.
 

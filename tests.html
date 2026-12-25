@@ -524,9 +524,103 @@
         var triees = Core.trierCategories([rang('n2', 'b', H1, { cree_le: H2 }), rang('p2', 'c', H1, { ordre: 1 }), rang('n1', 'a', H1, { cree_le: H1 }), rang('p1', 'd', H1, { ordre: 0 })]);
         egal(triees.map(function (c) { return c.uuid; }), ['p1', 'p2', 'n1', 'n2']);
         egal(Core.nomPropre('  Été   indien '), 'Été indien');
-        egal(Core.categorieDuNom([rang('a', 'Été  indien', H1)], ' ETE indien').uuid, 'a');
-        egal(Core.categorieDuNom([rang('a', 'Été', H1)], 'Étés'), null);
+        egal(Core.colonneDuNom([rang('a', 'Été  indien', H1)], ' ETE indien', '').uuid, 'a');
+        egal(Core.colonneDuNom([rang('a', 'Été', H1)], 'Étés', ''), null);
         egal(Object.keys(Core.COULEURS).length, 12);
+      });
+
+      // ---- Les familles de catégories, et le sommaire des idées (25-12-2026) ----
+
+      test('une famille : espaces réduits, quarante signes, vide = sans famille', function () {
+        egal([Core.famillePropre('  Gros   travaux '), Core.famillePropre('   '), Core.famillePropre(''), Core.famillePropre(null)], ['Gros travaux', null, null, null]);
+        egal([Core.famillePropre(new Array(60).join('é')).length, Core.FAMILLE_MAX], [40, 40]);
+        egal(Array.from(Core.famillePropre(new Array(60).join('🎈'))).length, 40, 'un dessin ne se coupe pas en deux');
+        egal(Core.famillePropre(new Array(40).join('a') + ' bcd'), new Array(40).join('a'), 'pas d\'espace au bout');
+      });
+
+      test('le lot dit la famille d\'une catégorie : son nom, « aucune », ou rien quand on ne la connaît pas ici', function () {
+        function envoyee(plus) { return Core.buildLot([], 'u', 'g', [], [rang('c', 'Sons', H1, Object.assign({ transmis_le: '' }, plus))]); }
+        egal([envoyee({ famille: 'Musique' }).version, envoyee({ famille: 'Musique' }).categories[0]],
+          [5, { uuid: 'c', cible: 'proj:1', libelle: 'Sons', couleur: 'gris', etat: 'active', vers: null, modifie_le: H1, famille: 'Musique' }]);
+        egal([envoyee({ famille: null }).categories[0].famille, envoyee({ famille: '' }).categories[0].famille], [null, null]);
+        egal('famille' in JSON.parse(JSON.stringify(envoyee())).categories[0], false, 'le PC effacerait la sienne');
+      });
+
+      test('la famille vient du PC avec sa catégorie ; un PC qui n\'en dit rien ne la vide pas', function () {
+        var brut = { format: 'cockpit-backlogs', version: 1, genere_le: 'g', idees_corbeille: [], idees_effacees: [], categories_effacees: [],
+          projets: [{ cle: 'proj:1', nom: 'Maison', colonnes: [], categories: [
+            { uuid: 'a', id: 1, libelle: 'A', cle_couleur: 'gris', famille: 'Musique', modifie_le: H1, idees: [] },
+            { uuid: 'b', id: 2, libelle: 'B', cle_couleur: 'gris', famille: null, modifie_le: H1, idees: [] },
+            { uuid: 'c', id: 3, libelle: 'C', cle_couleur: 'gris', modifie_le: H1, idees: [] }] }] };
+        egal(Core.parseReferentiel(JSON.stringify(brut)).categories.categories.map(function (c) { return c.famille === undefined ? '?' : c.famille; }), ['Musique', null, '?']);
+      });
+
+      test('fusion : la famille suit la plus récente ; inconnue ici, elle vient du PC même sous un nom plus récent', function () {
+        function fusion(ici, pc) {
+          return Core.fusionnerCategories([ici], { categories: [pc], effacees: [] }).map(function (c) { return [c.libelle, c.famille, c.modifie_le, Core.aEnvoyer(c)]; });
+        }
+        var pc = rang('c', 'PC', H2, { id: 7, ordre: 1, famille: 'Musique' });
+        egal(fusion(rang('c', 'ici', H1, { famille: 'Vieille' }), pc), [['PC', 'Musique', H2, false]]);
+        egal(fusion(rang('c', 'ici', H3, { transmis_le: H1, famille: 'Choisie ici' }), pc), [['ici', 'Choisie ici', H3, true]]);
+        egal(fusion(rang('c', 'ici', H3, { transmis_le: H1, famille: null }), pc), [['ici', null, H3, true]], 'sortie de sa famille ici');
+        egal(fusion(rang('c', 'ici', H3, { transmis_le: H1 }), pc), [['ici', 'Musique', H3, true]], 'renommée avant la mise à jour');
+        egal(fusion(Object.assign({ rendu_le: H2 }, pc), pc), [], 'l\'écho ne change rien');
+      });
+
+      test('mise à jour : les familles du fichier déjà reçu complètent, sans rien changer d\'autre ni dater', function () {
+        var ici = [rang('a', 'Renommée ici', H3, { transmis_le: H1 }), rang('b', 'B', H1, { famille: null }), rang('c', 'C', H1), rang('d', 'D', H1)];
+        var recues = { categories: [rang('a', 'A', H2, { famille: 'Musique', ordre: 9 }), rang('b', 'B', H2, { famille: 'Du fichier' }), rang('c', 'C', H2, { famille: null }), rang('d', 'D', H2, { famille: undefined })], effacees: [] };
+        egal(Core.completerFamilles(ici, recues), [Object.assign({}, ici[0], { famille: 'Musique' }), Object.assign({}, ici[2], { famille: null })]);
+      });
+
+      // Deux familles qui ont chacune leur « Divers », une catégorie seule, un autre projet.
+      var RAYONS = [
+        rang('m1', 'Refrains', H1, { famille: 'Musique', ordre: 1, couleur: 'bleu' }), rang('v', 'Vrac', H1, { famille: null, ordre: 2 }), rang('m2', 'Divers', H1, { famille: 'Musique', ordre: 3 }),
+        rang('j1', 'Divers', H1, { famille: 'Jardin', ordre: 4 }), rang('j2', 'Plantes', H1, { famille: 'Jardin', ordre: 5 }), rang('morte', 'Ancienne', H1, { etat: 'supprimee', vers: 'j2', famille: 'Partie' }),
+        rang('p', 'Divers', H1, { cible: 'proj:2', ordre: 1 }),
+      ];
+      function eclat(uuid, texte, categorie, plus) { return idee(uuid, texte, H1, H1, Object.assign({ categorie: categorie }, plus)); }
+      var ECLATS = [
+        eclat('1', 'Un pont', 'm1'), eclat('2', 'Un couplet', 'm1', { modifie_le: H2 }), eclat('3', 'Une cloche', 'm2', { epinglee: true }), eclat('4', 'Une serre', 'morte'),
+        eclat('5', 'Sans rangement', 'inconnue'), eclat('6', 'Un vieux pont', 'm1', { etat: 'archivee', modifie_le: H3 }), eclat('7', 'Jetée', 'm1', { etat: 'corbeille' }),
+        eclat('8', 'Un pont ailleurs', 'p', { cible: 'proj:2', cible_nom: 'Été' }),
+      ];
+
+      test('le même nom sert une fois par famille, et dit la sienne là où elle ne se voit pas', function () {
+        var siennes = RAYONS.filter(function (c) { return c.cible === 'proj:1' && c.etat === 'active'; });
+        egal([Core.colonneDuNom(siennes, ' DIVERS', 'musique').uuid, Core.colonneDuNom(siennes, 'divers', 'Jardin').uuid, Core.colonneDuNom(siennes, 'Divers', '')], ['m2', 'j1', null]);
+        egal(RAYONS.map(function (c) { return Core.nomSitue(c, RAYONS); }), ['Refrains', 'Vrac', 'Divers · Musique', 'Divers · Jardin', 'Plantes', 'Ancienne', 'Divers']);
+      });
+
+      test('sommaire des idées : comme le Backlog, familles d\'un seul tenant, et le nombre annoncé est le vrai', function () {
+        egal(Core.sommaireIdees(ECLATS, RAYONS, 'proj:1').map(function (l) { return [l.cle, l.libelle, l.forme, l.compte]; }), [
+          ['tout', 'Toutes les idées', 'vue', 5], ['epinglees', 'Épinglées', 'vue', 1],
+          ['f:Musique', 'Musique', 'famille', 3], ['c:m1', 'Refrains', 'sous', 2], ['c:m2', 'Divers', 'sous', 1],
+          ['f:Jardin', 'Jardin', 'famille', 1], ['c:j1', 'Divers', 'sous', 0], ['c:j2', 'Plantes', 'sous', 1],
+          ['c:v', 'Vrac', 'colonne', 1], ['decote', 'De côté', 'vue', 1]]);
+        egal(Core.sommaireIdees([], RAYONS, 'proj:2').map(function (l) { return l.cle; }), ['tout', 'c:p'], 'ni épinglée, ni de côté');
+        Core.sommaireIdees(ECLATS, RAYONS, 'proj:1').forEach(function (l) {
+          var total = Core.groupesIdees(ECLATS, RAYONS, 'proj:1', l.cle).reduce(function (n, g) { return n + g.tickets.length; }, 0);
+          egal(total, l.compte, l.cle + ' : le nombre annoncé');
+        });
+      });
+
+      test('idées : chaque ligne ouvre les siennes, la plus récente d\'abord', function () {
+        function vus(choix) { return Core.groupesIdees(ECLATS, RAYONS, 'proj:1', choix).map(function (g) { return [g.titre, g.tickets.map(function (n) { return n.uuid; }).join(' ')]; }); }
+        egal(vus('tout'), [['Refrains', '2 1'], ['Divers · Musique', '3'], ['Plantes', '4'], ['Vrac', '5']]);
+        egal([vus('f:Musique'), vus('c:m2'), vus('c:j1'), vus('c:inconnue')], [[['Refrains', '2 1'], ['Divers', '3']], [['Divers', '3']], [], []]);
+        egal([vus('epinglees'), vus('decote')], [[['Divers · Musique', '3']], [['Refrains', '6']]]);
+        egal(Core.groupesIdees([eclat('9', 'Orpheline', null, { cible: 'proj:9' })], RAYONS, 'proj:9', 'tout').length, 1, 'un projet sans catégorie ici');
+      });
+
+      test('une idée neuve naît dans la catégorie ouverte, ou la première de la famille ouverte', function () {
+        egal(['c:j1', 'f:Musique', 'f:Jardin', 'tout', 'c:morte'].map(function (choix) { return (Core.colonneDesignee(RAYONS, 'proj:1', choix) || {}).uuid || null; }), ['j1', 'm1', 'j1', null, null]);
+      });
+
+      test('chercher les idées : par projet, famille et catégorie comprises, de côté en dernier', function () {
+        var projets = [{ cle: 'proj:2', nom: 'Été', couleur: '#000000' }, { cle: 'proj:1', nom: 'Maison', couleur: '#ffffff' }];
+        function vus(mots) { return Core.chercherIdees(ECLATS, RAYONS, projets, mots).map(function (g) { return g.titre + ' ' + g.tickets.map(function (n) { return n.uuid; }).join(' '); }); }
+        egal([vus('pont'), vus('musique'), vus('jardin'), vus('refrains pont'), vus('jetee')], [['Été 8', 'Maison 1 6'], ['Maison 2 1 3 6'], ['Maison 4'], ['Maison 1 6'], []]);
       });
 
       // ---- Les tickets et leurs colonnes (24-12-2026) ----
@@ -703,6 +797,12 @@
         egal([vus('jete'), vus('archive'), vus('vis absent')], [[], [], []]);
       });
 
+      test('deux colonnes du même nom disent leur famille là où elle ne se voit pas', function () {
+        var deux = COLONNES.concat([col('t2', 'courses', { famille: 'travaux', ordre: 6 })]);
+        function vus(choix) { return Core.groupesBacklog([tick('1', 'x', 'a1'), tick('2', 'x', 't2')], deux, 'proj:1', choix).map(function (g) { return g.titre; }); }
+        egal([vus('tout'), vus('f:Achats')], [['Courses · Achats', 'courses · travaux'], ['Courses']]);
+      });
+
       test('un ticket neuf prend la colonne ouverte, sinon la première ; un nom se cherche dans sa famille', function () {
         egal(['c:a2', 'f:Achats', 'f:travaux', 'tout', 'fait', 'c:morte'].map(function (choix) { return Core.colonneDuNeuf(COLONNES, 'proj:1', choix).uuid; }),
           ['a2', 'a1', 't', 'a1', 'a1', 'a1']);
@@ -792,6 +892,7 @@
         egal(partout('velo', quoi).map(function (t) { return t.split(' ').sort().join(' '); }), ['t t2', 'i', 'n']);
         egal(partout('velo repar', quoi), ['t', '', '']);
         egal([partout('achats', quoi), partout('refrain', quoi), partout('ete', quoi), partout('zzz', quoi)], [['t', '', ''], ['', 'i', ''], ['t2', '', ''], ['', '', '']], 'colonne, catégorie, projet');
+        egal(partout('musique', { idees: ECLATS, categories: RAYONS })[1].split(' ').sort().join(' '), '1 2 3 6', 'la famille d\'une catégorie');
         egal(partout('exemple.fr inox', { tickets: [tick('l', 'Vis', 'a1', { liens: [{ libelle: 'inox', url: 'https://exemple.fr/v' }] })] })[0], 'l', 'un lien');
         egal(partout('gras mot', { notes: [tick('m', 'un **gras** mot', null)] })[2], 'm', 'la mise en forme ne gêne pas');
       });

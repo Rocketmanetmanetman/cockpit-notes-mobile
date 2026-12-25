@@ -173,15 +173,15 @@
     if ((tickets && tickets.length > 0) || (colonnes && colonnes.length > 0)) {
       lot.version = VERSION_LOT_TICKETS;
       lot.tickets = (tickets || []).map(ticketPourLePc);
-      lot.colonnes = (colonnes || []).map(function (c) {
-        return Object.assign(categoriePourLePc(c), { famille: c.famille || null });
-      });
+      lot.colonnes = (colonnes || []).map(categoriePourLePc);
     }
     return lot;
   }
 
+  // ⚠️ `famille` : le PC distingue `null` (elle n'en a pas) et rien (ce téléphone n'en sait rien : une
+  // catégorie d'avant la v38, que le PC n'a pas encore rendue). Un `null` de trop effacerait la sienne.
   function categoriePourLePc(c) {
-    return {
+    var rang = {
       uuid: c.uuid,
       cible: c.cible,
       libelle: c.libelle,
@@ -190,6 +190,8 @@
       vers: c.vers || null,
       modifie_le: c.modifie_le,
     };
+    if (c.famille !== undefined) rang.famille = c.famille || null;
+    return rang;
   }
 
   function ticketPourLePc(t) {
@@ -488,15 +490,18 @@
   //  - `uuid` est leur identité ; `id`, leur numéro au PC, manque tant qu'il ne les connaît pas ;
   //  - une supprimée reste ici, avec `vers`, celle qui a reçu ses idées : une idée qui la cite suit ce
   //    chemin (`categorieDe`). Ces idées ne sont donc ni réécrites ni datées ;
-  //  - la couleur est une clé, la même qu'au PC (CLAUDE.md §5), jamais un hex.
+  //  - la couleur est une clé, la même qu'au PC (CLAUDE.md §5), jamais un hex ;
+  //  - une famille (25-12-2026) n'est qu'un nom porté par ses catégories, comme pour les colonnes. Elle se
+  //    corrige et se date avec elles ; leur ordre ne se règle qu'au PC.
   var COULEURS = {
     terracotta: '#C86234', ocre: '#D6A62A', sable: '#C4A878', sauge: '#7C9B86', turquoise: '#17878A',
     bleu: '#4A8FBE', ardoise: '#34505A', indigo: '#5A52A6', prune: '#7E3B6A', rose: '#BC5578',
     gris: '#8D949B', encre: '#26282A',
   };
   // Les mêmes plafonds qu'au PC. Une colonne : « Fait » comprise.
-  var CATEGORIES_MAX = 40;
+  var CATEGORIES_MAX = 60;
   var COLONNES_MAX = 60;
+  var FAMILLE_MAX = 40;
 
   // Les catégories de `backlogs.json`, sous la forme d'ici.
   function categoriesDuPc(brut, projets) {
@@ -507,6 +512,7 @@
         if (!c || !c.uuid) return;
         categories.push({
           uuid: c.uuid, id: c.id, cible: p.cle, libelle: c.libelle, couleur: c.cle_couleur, ordre: rang,
+          famille: c.famille === undefined ? undefined : c.famille || null,
           etat: 'active', vers: null, modifie_le: c.modifie_le,
         });
       });
@@ -516,7 +522,7 @@
 
   // Ce que les catégories du PC changent ici, même règle que les notes : à heure égale le PC
   // l'emporte, et ce dont il ne parle pas n'est jamais touché. Le numéro et l'ordre viennent toujours
-  // de lui, même quand le nom d'ici est plus récent.
+  // de lui, même quand le nom d'ici est plus récent ; la famille aussi, tant qu'on ne la connaît pas ici.
   function fusionnerCategories(locales, recues) {
     var ici = {};
     locales.forEach(function (c) { ici[c.uuid] = c; });
@@ -529,13 +535,24 @@
     }
     recues.categories.forEach(function (c) {
       if (typeof c.modifie_le !== 'string') return;
-      poser(ici[c.uuid] || { modifie_le: '' }, c, { id: c.id, ordre: c.ordre });
+      var locale = ici[c.uuid] || { modifie_le: '' };
+      poser(locale, c, { id: c.id, ordre: c.ordre, famille: locale.famille === undefined ? c.famille : locale.famille });
     });
     recues.effacees.forEach(function (e) {
       if (!e || !ici[e.uuid] || typeof e.modifie_le !== 'string') return;
       poser(ici[e.uuid], { etat: 'supprimee', vers: e.vers || null, modifie_le: e.modifie_le }, {});
     });
     return changees;
+  }
+
+  // Les catégories gardées par la v37 n'ont pas de famille, alors que le dernier `backlogs.json` reçu les
+  // disait. Rien d'autre ne vient de ce vieux fichier, et rien n'est daté.
+  function completerFamilles(locales, recues) {
+    var familles = {};
+    recues.categories.forEach(function (c) { familles[c.uuid] = c.famille; });
+    return locales
+      .filter(function (c) { return c.famille === undefined && familles[c.uuid] !== undefined; })
+      .map(function (c) { return Object.assign({}, c, { famille: familles[c.uuid] }); });
   }
 
   // La catégorie où une idée se range, parmi celles de son projet, supprimées comprises. Une idée que
@@ -571,10 +588,9 @@
     return String(brut || '').trim().replace(/\s+/g, ' ');
   }
 
-  // Celle qui porte déjà ce nom, sans tenir compte des accents ni des majuscules.
-  function categorieDuNom(categories, nom) {
-    var voulu = replierTexte(nomPropre(nom));
-    return categories.filter(function (c) { return replierTexte(nomPropre(c.libelle)) === voulu; })[0] || null;
+  // Une famille telle que le PC la gardera. `null` : sans famille.
+  function famillePropre(brut) {
+    return Array.from(nomPropre(brut)).slice(0, FAMILLE_MAX).join('').trim() || null;
   }
 
   // Où une idée neuve se pose : « Vrac », sinon la première. Même choix que le PC.
@@ -716,8 +732,20 @@
     return c || index.premieres[t.cible] || null;
   }
 
+  // ---- Le rangement : les mêmes règles pour les colonnes du Backlog et les catégories d'idées ----
+
   function nomColonne(c) { return c.terminale ? 'Fait' : c.libelle; }
-  function teinteColonne(c) { return COULEURS[c.terminale ? 'sauge' : c.couleur] || COULEURS.gris; }
+  // Son nom là où l'on ne voit pas sa famille : le même peut servir une fois par famille.
+  function nomSitue(c, colonnes) {
+    var nom = replierTexte(nomColonne(c));
+    return nomColonne(c) + (c.famille && colonnes.some(function (x) {
+      return x !== c && x.etat !== 'supprimee' && x.cible === c.cible && replierTexte(nomColonne(x)) === nom;
+    }) ? ' · ' + c.famille : '');
+  }
+  // Un PC d'avant ne donnait que l'hex de ses catégories.
+  function teinteColonne(c) {
+    return COULEURS[c.terminale ? 'sauge' : c.couleur] || (/^#/.test(c.couleur) ? c.couleur : COULEURS.gris);
+  }
 
   // Les colonnes d'un projet comme on les lit : « Fait » à part, une famille d'un seul tenant, dans
   // l'ordre où les familles apparaissent, « sans famille » en dernier.
@@ -736,6 +764,39 @@
       fait: siennes.filter(function (c) { return c.terminale; })[0] || null,
       familles: familles.filter(function (f) { return f.nom !== null; }).concat(sans),
     };
+  }
+
+  // Les lignes d'un sommaire, famille par famille. Une rangée vide y reste : c'est là qu'on range.
+  function lignesRangees(familles, dans) {
+    var lignes = [];
+    function ligne(c, forme) {
+      lignes.push({ cle: 'c:' + c.uuid, libelle: c.libelle, forme: forme, couleur: teinteColonne(c), compte: dans(c) });
+    }
+    familles.forEach(function (f) {
+      var seule = f.colonnes.length === 1 && replierTexte(f.colonnes[0].libelle) === replierTexte(f.nom || '');
+      if (f.nom === null || seule) return f.colonnes.forEach(function (c) { ligne(c, 'colonne'); });
+      lignes.push({
+        cle: 'f:' + f.nom, libelle: f.nom, forme: 'famille',
+        compte: f.colonnes.reduce(function (n, c) { return n + dans(c); }, 0),
+      });
+      f.colonnes.forEach(function (c) { ligne(c, 'sous'); });
+    });
+    return lignes;
+  }
+
+  // Une ligne du sommaire désigne-t-elle cette colonne, seule ou par sa famille ?
+  function designe(choix, c) {
+    return choix === 'c:' + c.uuid || (!!c.famille && choix === 'f:' + c.famille);
+  }
+
+  // Celle où naît ce qu'on écrit depuis une ligne ouverte : la colonne, ou la première de la famille.
+  function colonneDesignee(colonnes, cible, choix) {
+    return toutesRangees(colonnes, cible).filter(function (c) { return designe(choix, c); })[0] || null;
+  }
+
+  // Sans « Fait », dans l'ordre où elles se lisent.
+  function toutesRangees(colonnes, cible) {
+    return rangeesColonnes(colonnes, cible).familles.reduce(function (liste, f) { return liste.concat(f.colonnes); }, []);
   }
 
   function parOrdre(a, b) {
@@ -780,29 +841,17 @@
     return d;
   }
 
-  // Le sommaire d'un projet. Une colonne vide y reste : c'est là qu'on range.
+  // Le sommaire d'un projet.
   function sommaireBacklog(tickets, colonnes, cible) {
     var d = decoupeTickets(tickets, colonnes, cible);
     var rangees = rangeesColonnes(colonnes, cible);
     var lignes = [];
     function vue(cle, libelle, compte) { lignes.push({ cle: cle, libelle: libelle, forme: 'vue', compte: compte }); }
-    function dans(c) { return (d.parColonne[c.uuid] || []).length; }
-    function colonne(c, forme) {
-      lignes.push({ cle: 'c:' + c.uuid, libelle: c.libelle, forme: forme, couleur: teinteColonne(c), compte: dans(c) });
-    }
     vue('tout', 'Tout ce qui est à faire', d.aFaire.length);
     vue('prioritaires', 'Prioritaires', d.prioritaires.length);
     vue('dates', 'Avec une date', d.rdv.length + d.echeances.length);
     if (d.partages.length > 0) vue('partages', 'Partagés avec ce projet', d.partages.length);
-    rangees.familles.forEach(function (f) {
-      var seule = f.colonnes.length === 1 && replierTexte(f.colonnes[0].libelle) === replierTexte(f.nom || '');
-      if (f.nom === null || seule) return f.colonnes.forEach(function (c) { colonne(c, 'colonne'); });
-      lignes.push({
-        cle: 'f:' + f.nom, libelle: f.nom, forme: 'famille',
-        compte: f.colonnes.reduce(function (n, c) { return n + dans(c); }, 0),
-      });
-      f.colonnes.forEach(function (c) { colonne(c, 'sous'); });
-    });
+    lignes = lignes.concat(lignesRangees(rangees.familles, function (c) { return (d.parColonne[c.uuid] || []).length; }));
     if (rangees.fait) vue('fait', '✓ Fait', d.faits.length);
     if (d.jetes.length > 0) vue('corbeille', 'Corbeille', d.jetes.length);
     return lignes;
@@ -822,12 +871,15 @@
   // Ce qu'une ligne du sommaire montre, en groupes titrés. Un groupe vide n'apparaît pas.
   function groupesBacklog(tickets, colonnes, cible, choix) {
     var d = decoupeTickets(tickets, colonnes, cible);
-    var familles = rangeesColonnes(colonnes, cible).familles;
-    var toutes = familles.reduce(function (liste, f) { return liste.concat(f.colonnes); }, []);
+    var toutes = toutesRangees(colonnes, cible);
+    var rangement = /^[cf]:/.test(choix);
     function seul(titre, liste) { return { titre: titre, tickets: liste }; }
     function parColonne(voulues, garder) {
       return voulues.map(function (c) {
-        return { titre: c.libelle, couleur: teinteColonne(c), tickets: (d.parColonne[c.uuid] || []).filter(garder) };
+        return {
+          titre: rangement ? c.libelle : nomSitue(c, toutes), couleur: teinteColonne(c),
+          tickets: (d.parColonne[c.uuid] || []).filter(garder),
+        };
       });
     }
     function tous() { return true; }
@@ -844,29 +896,34 @@
           : choix === 'partages' ? [seul('Partagés avec ce projet', d.partages)]
             : choix === 'fait' ? [seul('Fait', d.faits)]
               : choix === 'corbeille' ? [seul('Corbeille', d.jetes)]
-                : parColonne(toutes.filter(function (c) {
-                  return choix === 'c:' + c.uuid || (c.famille && choix === 'f:' + c.famille);
-                }), tous);
+                : parColonne(toutes.filter(function (c) { return designe(choix, c); }), tous);
     return rendu.filter(function (g) { return g.tickets.length > 0; });
   }
 
-  // Cherche dans tous les projets, terminés compris (en dernier). Tous les mots, sans accents.
-  function chercherTickets(tickets, colonnes, projets, recherche) {
-    var mots = replierTexte(recherche).split(/\s+/).filter(Boolean);
-    var index = indexColonnes(colonnes);
+  // Cherche dans tous les projets. Tous les mots, sans accents. `rangeDe` : sa colonne ; `apres` : ce qui se
+  // montre en dernier.
+  function chercherParProjet(liste, projets, recherche, rangeDe, apres) {
+    var mots = motsDe(recherche);
     return projets.map(function (p) {
-      var aFaire = [];
-      var faits = [];
-      tickets.forEach(function (t) {
-        if (t.cible !== p.cle || t.etat !== 'active') return;
-        var c = colonneDe(t, index);
-        var contenu = replierTexte(texteNuRiche(t.texte) + ' ' + p.nom + ' ' + (c ? nomColonne(c) : 'RDV') + ' ' +
+      var trouves = [];
+      var derniers = [];
+      liste.forEach(function (n) {
+        if (n.cible !== p.cle) return;
+        var c = rangeDe(n);
+        var contenu = replierTexte(texteNuRiche(n.texte) + ' ' + p.nom + ' ' + (c ? nomColonne(c) : 'RDV') + ' ' +
           ((c && c.famille) || ''));
         if (!mots.every(function (mot) { return contenu.indexOf(mot) !== -1; })) return;
-        (c && c.terminale ? faits : aFaire).push(t);
+        (apres(n, c) ? derniers : trouves).push(n);
       });
-      return { titre: p.nom, couleur: p.couleur, tickets: aFaire.sort(plusRecent).concat(faits.sort(plusRecent)) };
+      return { titre: p.nom, couleur: p.couleur, tickets: trouves.sort(plusRecent).concat(derniers.sort(plusRecent)) };
     }).filter(function (g) { return g.tickets.length > 0; });
+  }
+
+  // Terminés compris, en dernier.
+  function chercherTickets(tickets, colonnes, projets, recherche) {
+    var index = indexColonnes(colonnes);
+    return chercherParProjet(tickets.filter(function (t) { return t.etat === 'active'; }), projets, recherche,
+      function (t) { return colonneDe(t, index); }, function (t, c) { return !!c && c.terminale; });
   }
 
   // La première colonne ordinaire, dans l'ordre du tableau. Même choix que le PC.
@@ -874,23 +931,77 @@
     return indexColonnes(colonnes).premieres[cible] || null;
   }
 
-  // Où se pose un ticket neuf : la colonne ouverte, la première de la famille ouverte, sinon la première.
+  // Où se pose un ticket neuf.
   function colonneDuNeuf(colonnes, cible, choix) {
-    var voulue = null;
-    rangeesColonnes(colonnes, cible).familles.forEach(function (f) {
-      f.colonnes.forEach(function (c) {
-        if (!voulue && (choix === 'c:' + c.uuid || (f.nom !== null && choix === 'f:' + f.nom))) voulue = c;
-      });
-    });
-    return voulue || premiereColonne(colonnes, cible);
+    return colonneDesignee(colonnes, cible, choix) || premiereColonne(colonnes, cible);
   }
 
-  // Celle du projet qui porte déjà ce nom dans la même famille.
+  // Celle du projet qui porte déjà ce nom dans la même famille, accents et majuscules à part.
   function colonneDuNom(colonnes, nom, famille) {
     function plat(texte) { return replierTexte(nomPropre(texte)); }
     return colonnes.filter(function (c) {
       return c.etat === 'active' && !c.terminale && plat(c.libelle) === plat(nom) && plat(c.famille) === plat(famille);
     })[0] || null;
+  }
+
+  // ---- Le rangement des idées (25-12-2026) ----
+  //
+  // Le même sommaire que le Backlog. Ce qu'il ouvre (`choix`) : tout, epinglees, decote, `f:` et un nom de
+  // famille, `c:` et l'identifiant d'une catégorie. Les épinglées d'abord, puis la plus récente.
+
+  // La catégorie de chaque idée, sans relire celles des autres projets.
+  function placeurIdees(categories) {
+    var parProjet = {};
+    categories.forEach(function (c) { (parProjet[c.cible] = parProjet[c.cible] || []).push(c); });
+    return function (n) { return categorieDe(n, parProjet[n.cible] || []); };
+  }
+
+  function ideesDuProjet(idees, cible, etat) {
+    return trierNotes(idees.filter(function (n) { return n.cible === cible && n.etat === etat; }));
+  }
+
+  // Une clé vide : un projet dont les catégories ne sont pas encore arrivées ici.
+  function parCategorie(idees, categories) {
+    var place = placeurIdees(categories);
+    var rangees = {};
+    idees.forEach(function (n) {
+      var c = place(n);
+      var ou = c ? c.uuid : '';
+      (rangees[ou] = rangees[ou] || []).push(n);
+    });
+    return rangees;
+  }
+
+  function sommaireIdees(idees, categories, cible) {
+    var actives = ideesDuProjet(idees, cible, 'active');
+    var deCote = ideesDuProjet(idees, cible, 'archivee');
+    var epinglees = actives.filter(function (n) { return n.epinglee; });
+    var rangees = parCategorie(actives, categories);
+    function vue(cle, libelle, liste) { return { cle: cle, libelle: libelle, forme: 'vue', compte: liste.length }; }
+    return [vue('tout', 'Toutes les idées', actives)]
+      .concat(epinglees.length > 0 ? vue('epinglees', 'Épinglées', epinglees) : [])
+      .concat(lignesRangees(rangeesColonnes(categories, cible).familles, function (c) { return (rangees[c.uuid] || []).length; }))
+      .concat(deCote.length > 0 ? vue('decote', 'De côté', deCote) : []);
+  }
+
+  // Ce qu'une ligne montre, par catégorie. Un groupe vide n'apparaît pas.
+  function groupesIdees(idees, categories, cible, choix) {
+    var toutes = toutesRangees(categories, cible);
+    var rangement = /^[cf]:/.test(choix);
+    var rangees = parCategorie(ideesDuProjet(idees, cible, choix === 'decote' ? 'archivee' : 'active')
+      .filter(function (n) { return choix !== 'epinglees' || n.epinglee; }), categories);
+    var groupes = toutes.filter(function (c) { return !rangement || designe(choix, c); }).map(function (c) {
+      return { titre: rangement ? c.libelle : nomSitue(c, toutes), couleur: teinteColonne(c), tickets: rangees[c.uuid] || [] };
+    });
+    if (!rangement) groupes.push({ titre: 'Vrac', tickets: rangees[''] || [] });
+    return groupes.filter(function (g) { return g.tickets.length > 0; });
+  }
+
+  // De côté comprises, en dernier.
+  function chercherIdees(idees, categories, projets, recherche) {
+    var place = placeurIdees(categories);
+    return chercherParProjet(idees.filter(function (n) { return n.etat === 'active' || n.etat === 'archivee'; }), projets, recherche,
+      function (n) { return place(n) || { libelle: '' }; }, function (n) { return n.etat === 'archivee'; });
   }
 
   // Ce qui change quand un ticket prend cette date (`''` : aucune), avec une heure ou non. Une heure en
@@ -1027,9 +1138,7 @@
         .map(function (t) { return t.n; });
     }
     function deCote(n) { return n.etat === 'archivee'; }
-    function categories(n) {
-      return quoi.categories.filter(function (c) { return c.cible === n.cible; });
-    }
+    var place = placeurIdees(quoi.categories);
     return {
       // Un ticket archivé au PC ne se voit nulle part au téléphone.
       tickets: trouver(quoi.tickets.filter(function (t) { return t.etat === 'active'; }), function (t) {
@@ -1039,7 +1148,10 @@
         var c = colonneDe(t, index);
         return !!c && c.terminale;
       }),
-      idees: trouver(quoi.idees, function (n) { return (categorieDe(n, categories(n)) || {}).libelle || ''; }, deCote),
+      idees: trouver(quoi.idees, function (n) {
+        var c = place(n);
+        return c ? c.libelle + ' ' + (c.famille || '') : '';
+      }, deCote),
       notes: trouver(quoi.notes, function () { return ''; }, deCote),
     };
   }
@@ -2483,17 +2595,25 @@
     COULEURS: COULEURS,
     CATEGORIES_MAX: CATEGORIES_MAX,
     COLONNES_MAX: COLONNES_MAX,
+    FAMILLE_MAX: FAMILLE_MAX,
     fusionnerCategories: fusionnerCategories,
     categorieDe: categorieDe,
     categoriesDuLot: categoriesDuLot,
     trierCategories: trierCategories,
     nomPropre: nomPropre,
-    categorieDuNom: categorieDuNom,
+    famillePropre: famillePropre,
+    completerFamilles: completerFamilles,
     fusionnerTickets: fusionnerTickets,
     perduesTickets: perduesTickets,
     indexColonnes: indexColonnes,
     colonneDe: colonneDe,
     nomColonne: nomColonne,
+    nomSitue: nomSitue,
+    colonneDesignee: colonneDesignee,
+    placeurIdees: placeurIdees,
+    sommaireIdees: sommaireIdees,
+    groupesIdees: groupesIdees,
+    chercherIdees: chercherIdees,
     teinteColonne: teinteColonne,
     rangeesColonnes: rangeesColonnes,
     sommaireBacklog: sommaireBacklog,
