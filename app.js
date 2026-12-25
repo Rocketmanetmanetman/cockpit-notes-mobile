@@ -5,9 +5,10 @@
 // après chaque rendu). Toute confirmation passe par une **modale maison**, jamais par un
 // dialogue du navigateur ; une confirmation posée par-dessus un autre calque passe devant.
 //
-// Quatre onglets en bas : **Notes** (l'accueil), **Idées**, **Backlog**, **Courses**. Par-dessus : une
-// note, une idée ou un ticket ouvert, l'état des échanges, la liaison. Rien de tout cela n'a de bouton
-// « Enregistrer ». Seule en garde un la fiche d'un ticket d'avant, qui attend sa place dans les notes.
+// Cinq onglets en bas : **Aujourd'hui**, **Notes** (l'accueil), **Idées**, **Backlog**, **Courses**.
+// Par-dessus : une note, une idée ou un ticket ouvert, l'état des échanges, la liaison. Rien de tout cela
+// n'a de bouton « Enregistrer ». Seule en garde un la fiche d'un ticket d'avant, qui attend sa place dans
+// les notes.
 //
 // Les idées et les tickets (24-12-2026) passent par les mêmes fonctions que les notes : là où ils
 // diffèrent, `S.sorte` ('notes', 'idees' ou 'tickets') dit ce qui est ouvert, et `S.ecran` ce qui est
@@ -19,7 +20,7 @@
   var Store = global.Store;
 
   var S = {
-    // 'notes', 'idees', 'tickets', 'courses' ; et par-dessus : 'note', 'echanges', 'liaison'.
+    // 'jour', 'notes', 'idees', 'tickets', 'courses' ; et par-dessus : 'note', 'echanges', 'liaison'.
     ecran: 'notes',
     // L'onglet sous ce qui est posé par-dessus.
     dessous: 'notes',
@@ -34,7 +35,7 @@
     // 'famille', avec leur `sorte`. Ticket ouvert : 'date', 'liens'.
     feuille: null,
     // Recherche, filtres et défilement de chaque liste.
-    vues: { notes: vueVierge(), idees: vueVierge(), tickets: vueVierge() },
+    vues: { jour: vueVierge(), notes: vueVierge(), idees: vueVierge(), tickets: vueVierge() },
     // Le projet du Backlog : le dernier regardé sur ce téléphone.
     backlogProjet: null,
     // Le projet choisi à l'ouverture des Idées. Il vient du PC, jamais d'ici.
@@ -143,6 +144,8 @@
       // Le Backlog seul : la ligne du sommaire qui est ouverte, et où en était le sommaire.
       choix: null,
       hautSommaire: 0,
+      // « Aujourd'hui » seul : la sorte de choses trouvées qu'on regarde, ou `null` pour toutes.
+      trouve: null,
       defilement: 0,
       // Ce que la liste montre vraiment : une page blanche naît là.
       montre: { projet: null, categorie: null },
@@ -258,7 +261,8 @@
     return S.boite.length > 0 ? 'Envoi en cours' : 'À jour avec le PC';
   }
 
-  var TITRES = { notes: 'Notes', idees: 'Idées', tickets: 'Backlog', courses: 'Courses' };
+  // Dans l'ordre des onglets.
+  var TITRES = { jour: 'Aujourd\'hui', notes: 'Notes', idees: 'Idées', tickets: 'Backlog', courses: 'Courses' };
 
   function classeEtat() {
     return 'etat-echanges' + (nbEnAttente() + nbCoursesEnAttente() > 0 || (S.liaison && S.echange.echec) ? ' etat-echanges-actif' : '');
@@ -267,12 +271,24 @@
   function entete() {
     return (
       '<header class="entete">' +
-      '<h1 class="marque">' + TITRES[S.ecran] + '</h1>' +
-      (S.version ? '<span class="version">' + ech(S.version) + '</span>' : '') +
+      '<h1 class="marque' + (S.ecran === 'jour' ? ' marque-longue' : '') + '">' + TITRES[S.ecran] + '</h1>' +
+      // À 360 px, le plus long des titres et l'état des échanges prennent toute la place.
+      (S.version && S.ecran !== 'jour' ? '<span class="version">' + ech(S.version) + '</span>' : '') +
       '<button type="button" class="' + classeEtat() + '" data-action="echanges-ouvrir">' +
       ech(phraseEtat(nbEnAttente())) + '</button>' +
       '</header>'
     );
+  }
+
+  var CALENDRIER =
+    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/>' +
+    '<path d="M3.5 10h17M8 2.8v4M16 2.8v4"/></svg>';
+
+  // Ce qui est prévu aujourd'hui et pas encore fait, sur l'onglet : l'appli s'ouvre sur les notes.
+  function chiffreDuJour() {
+    var n = !S.pret ? 0 : Core.pageDuJour(visibles(S.tickets), S.colonnes, S.projets, new Date()).aujourdhui.length;
+    return n === 0 ? '' : '<span class="onglet-chiffre" aria-label="' + n + ' aujourd\'hui">' + n + '</span>';
   }
 
   // Les onglets sont EN BAS, sous le pouce ; « + » et le micro se posent juste au-dessus.
@@ -282,8 +298,10 @@
       Object.keys(TITRES)
         .map(function (cle) {
           return (
-            '<button type="button" class="onglet' + (S.ecran === cle ? ' onglet-actif' : '') +
-            '" data-action="onglet" data-cible="' + cle + '">' + TITRES[cle] + '</button>'
+            '<button type="button" class="onglet' + (S.ecran === cle ? ' onglet-actif' : '') + (cle === 'jour' ? ' onglet-jour' : '') +
+            '" data-action="onglet" data-cible="' + cle + '">' +
+            (cle === 'jour' ? '<span class="onglet-dessin">' + CALENDRIER + '<span id="chiffre-jour">' + chiffreDuJour() + '</span></span>' : '') +
+            '<span class="onglet-nom">' + TITRES[cle] + '</span></button>'
           );
         })
         .join('') +
@@ -365,15 +383,17 @@
       : n.genre === 'idee' ? '<span class="badge-genre badge-idee">Idée</span>' : '';
   }
 
-  function carteNote(n) {
-    var apercu = Core.apercuCarte(n.texte);
+  // `trouve` : ce qu'on cherche partout, avec la sorte de ce qui est trouvé.
+  function carteNote(n, trouve) {
+    var apercu = trouve ? Core.apercuTrouve(n.texte, trouve.mots) : Core.apercuCarte(n.texte);
     var ou = n.cible_nom || '';
-    if (S.ecran === 'idees') {
-      ou = [S.vues.idees.montre.projet === null ? ou : '', (categorieDe(n) || {}).libelle].filter(Boolean).join(' · ');
+    if ((trouve ? trouve.sorte : S.ecran) === 'idees') {
+      ou = [trouve || S.vues.idees.montre.projet === null ? ou : '', (categorieDe(n) || {}).libelle].filter(Boolean).join(' · ');
     }
     var liens = (n.liens || []).length;
     return (
       '<button type="button" class="carte-note" data-action="note-ouvrir" data-uuid="' + ech(n.uuid) +
+      (trouve ? '" data-sorte="' + trouve.sorte : '') +
       '" style="--teinte:' + ech(couleurProjet(n.cible)) + '">' +
       '<span class="date-objet">' + ech(Core.dateHeure(n.modifie_le || n.cree_le)) + '</span>' +
       '<span class="carte-titre">' + ech(apercu.titre) + '</span>' +
@@ -381,15 +401,18 @@
       '<span class="carte-bas">' +
       (ou ? '<span class="carte-projet">' + ech(ou) + '</span>' : '') + badgeGenre(n) +
       (liens ? '<span>' + liens + (liens === 1 ? ' lien' : ' liens') + '</span>' : '') +
-      (n.epinglee ? '<span class="carte-epingle">Épinglée</span>' : '') + '</span></button>'
+      (n.epinglee ? '<span class="carte-epingle">Épinglée</span>' : '') +
+      (trouve && n.etat === 'archivee' ? '<span class="carte-epingle">' + (trouve.sorte === 'idees' ? 'De côté' : 'Archivée') + '</span>' : '') +
+      '</span></button>'
     );
   }
 
   // Deux colonnes, remplies en alternance : l'ordre se lit de gauche à droite.
-  function grille(notes) {
+  function grille(notes, trouve) {
     return '<div class="grille-notes">' + [0, 1].map(function (colonne) {
       return '<div class="colonne-notes">' + notes
-        .filter(function (n, i) { return i % 2 === colonne; }).map(carteNote).join('') + '</div>';
+        .filter(function (n, i) { return i % 2 === colonne; })
+        .map(function (n) { return carteNote(n, trouve); }).join('') + '</div>';
     }).join('') + '</div>';
   }
 
@@ -410,6 +433,7 @@
   }
 
   var MOTS = {
+    jour: { chercher: 'Chercher partout' },
     notes: {
       chercher: 'Chercher dans les notes', aucune: 'Aucune note ici.', rien: 'Rien trouvé dans les notes.',
       actives: 'Notes', rangees: 'Archivées', dicter: 'Dicter une note', nouvelle: 'Nouvelle note',
@@ -423,7 +447,13 @@
 
   // Tout ce qui change sous le champ de recherche : il se remplace seul, le clavier reste ouvert.
   function listeNotes() {
-    if (S.ecran === 'tickets') return listeTickets();
+    if (S.ecran === 'jour') return listeJour();
+    return (S.vues[S.ecran].recherche.trim() === '' ? ''
+      : '<div class="vers-partout"><button type="button" data-action="chercher-partout">Chercher partout</button></div>') +
+      (S.ecran === 'tickets' ? listeTickets() : listeCartes());
+  }
+
+  function listeCartes() {
     var idees = S.ecran === 'idees';
     var vue = S.vues[S.ecran];
     var mots = MOTS[S.ecran];
@@ -495,7 +525,7 @@
       '<input type="search" class="champ champ-recherche" id="notes-recherche" placeholder="' + mots.chercher + '" ' +
       'autocomplete="off" value="' + ech(S.vues[S.ecran].recherche) + '">' +
       '<div id="liste-notes">' + listeNotes() + '</div>' +
-      (S.pret && (S.ecran !== 'tickets' || gestionTickets())
+      (S.pret && S.ecran !== 'jour' && (S.ecran !== 'tickets' || gestionTickets())
         ? '<div class="boutons-flottants">' +
           '<button type="button" class="flottant flottant-micro" data-action="note-dicter" aria-label="' + mots.dicter + '">' +
           MICRO + '</button>' +
@@ -509,6 +539,66 @@
     '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" ' +
     'stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/>' +
     '<path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
+
+  // -- « Aujourd'hui » (25-12-2026) : ce qui est daté, les rappels, et la recherche partout -----------
+
+  function listeJour() {
+    // Ouvert par un raccourci, l'écran attend ses tickets sans rien annoncer de faux.
+    if (!S.pret) return '';
+    if (S.vues.jour.recherche.trim() !== '') return listeTrouvee();
+    if (!gestionTickets()) return attenteTickets();
+    var page = Core.pageDuJour(visibles(S.tickets), S.colonnes, S.projets, new Date());
+    var ou = { projet: null, index: Core.indexColonnes(S.colonnes), maintenant: new Date(), ditColonne: true, jour: true };
+    function groupe(titre, classe, tickets) {
+      return tickets.length === 0 ? '' : '<section class="groupe-jour"><h2 class="titre-jour' + classe + '">' + titre +
+        ' <span class="filtre-compte">' + tickets.length + '</span></h2>' +
+        tickets.map(function (t) { return carteTicket(t, ou); }).join('') + '</section>';
+    }
+    var nbRappels = page.rappels.reduce(function (n, g) { return n + g.tickets.length; }, 0);
+    return (
+      (groupe('Aujourd\'hui', '', page.aujourdhui) ||
+        '<section class="groupe-jour"><h2 class="titre-jour">Aujourd\'hui</h2><p class="jour-vide">Rien de prévu.</p></section>') +
+      groupe('En retard', ' en-retard', page.retard) + groupe('À venir', '', page.venir) +
+      (nbRappels === 0 ? '' : '<section class="groupe-jour"><h2 class="titre-jour">Rappels <span class="filtre-compte">' + nbRappels +
+        '</span></h2>' + groupesTickets(page.rappels, Object.assign({}, ou, { ditProjet: false })) + '</section>')
+    );
+  }
+
+  var TROUVES = { tickets: 'Tickets', idees: 'Idées', notes: 'Notes' };
+  // « Tout » montre le début de chaque sorte : la suivante reste à portée de pouce.
+  var DEBUT_TROUVES = 6;
+
+  function listeTrouvee() {
+    var vue = S.vues.jour;
+    var trouve = Core.chercherPartout({
+      tickets: visibles(S.tickets), idees: visibles(S.idees), notes: S.notes, colonnes: S.colonnes, categories: S.categories,
+    }, vue.recherche);
+    var sortes = Object.keys(TROUVES).filter(function (sorte) { return trouve[sorte].length > 0; });
+    if (sortes.length === 0) return '<p class="notes-vide">Rien trouvé, ni ticket, ni idée, ni note.</p>';
+    // Une seule sorte trouvée se montre en entier. La sorte choisie n'a plus rien : on revient à tout plutôt
+    // que de montrer une page vide.
+    var seule = sortes.length === 1;
+    var choisie = seule ? sortes[0] : sortes.indexOf(vue.trouve) !== -1 ? vue.trouve : null;
+    var ou = {
+      projet: null, index: Core.indexColonnes(S.colonnes), maintenant: new Date(), ditColonne: true, trouve: vue.recherche,
+    };
+    function nombre(n, sorte) { return n + trouve[sorte].length; }
+    return (
+      (seule ? '' : rangeeFiltres('vue', 'trouve', 'jour-sorte', choisie, [{ cle: null, nom: 'Tout', compte: sortes.reduce(nombre, 0) }]
+        .concat(sortes.map(function (sorte) { return { cle: sorte, nom: TROUVES[sorte], compte: trouve[sorte].length }; })))) +
+      sortes.filter(function (sorte) { return choisie === null || choisie === sorte; }).map(function (sorte) {
+        var montres = choisie === null ? trouve[sorte].slice(0, DEBUT_TROUVES) : trouve[sorte];
+        var reste = trouve[sorte].length - montres.length;
+        return '<section class="groupe-jour groupe-cherche">' +
+          (choisie === null || seule ? '<h2 class="titre-jour">' + TROUVES[sorte] +
+            (seule ? ' <span class="filtre-compte">' + montres.length + '</span>' : '') + '</h2>' : '') +
+          (sorte === 'tickets' ? montres.map(function (t) { return carteTicket(t, ou); }).join('')
+            : grille(montres, { sorte: sorte, mots: vue.recherche })) +
+          (reste === 0 ? '' : '<button type="button" class="bouton bouton-doux" data-action="jour-sorte" data-cle="' + sorte + '">' +
+            'Voir ' + (reste === 1 ? 'le dernier' : 'les ' + reste + ' autres') + '</button>') + '</section>';
+      }).join('')
+    );
+  }
 
   // -- Une note ouverte, ou une idée -------------------------------------------------
 
@@ -1166,35 +1256,44 @@
     }).join('');
   }
 
-  // Le projet et la colonne se disent là où la liste ne les dit pas déjà.
+  // Le projet et la colonne se disent là où la liste ne les dit pas déjà. `ou.jour` : la page « Aujourd'hui »,
+  // où la date passe en tête et où le rond devient « C'est fait ».
   function carteTicket(t, ou) {
     var c = Core.colonneDe(t, ou.index);
     var fait = !!c && c.terminale;
     var jete = t.etat === 'corbeille';
-    var apercu = Core.apercuCarte(t.texte);
+    var apercu = ou.trouve ? Core.apercuTrouve(t.texte, ou.trouve) : Core.apercuCarte(t.texte);
+    var ditProjet = !ou.partout && ou.ditProjet !== false && t.cible !== ou.projet;
     var badge = Core.badgeTicket(t, fait || jete, ou.maintenant);
     var liens = (t.liens || []).length;
     return (
       '<article class="carte-tache' + (t.prioritaire && !fait && !jete ? ' carte-tache-prioritaire' : '') +
-      (fait ? ' carte-tache-faite' : '') + (t.uuid === S.montreNeuf ? ' carte-tache-neuve' : '') +
+      (fait ? ' carte-tache-faite' : '') + (t.uuid === S.montreNeuf ? ' carte-tache-neuve' : '') + (ou.jour ? ' carte-jour' : '') +
+      (ou.jour && badge ? ' carte-datee' : '') +
       '" data-ticket="' + ech(t.uuid) + '">' +
-      (jete ? '' : '<button type="button" class="tache-rond" data-action="ticket-rond" data-uuid="' + ech(t.uuid) +
+      (jete || ou.jour ? '' : '<button type="button" class="tache-rond" data-action="ticket-rond" data-uuid="' + ech(t.uuid) +
         '" aria-pressed="' + fait + '" aria-label="' + ech((fait ? 'Remettre à faire « ' : 'Terminer « ') + apercu.titre) +
         ' »"><span aria-hidden="true">✓</span></button>') +
-      '<button type="button" class="tache-corps" data-action="note-ouvrir" data-uuid="' + ech(t.uuid) + '">' +
+      '<button type="button" class="tache-corps" data-action="note-ouvrir" data-uuid="' + ech(t.uuid) + '" data-sorte="tickets">' +
       '<span class="date-objet">' + ech(Core.dateHeure(t.modifie_le || t.cree_le)) + '</span>' +
+      (ou.jour && badge ? '<span class="carte-quand' + (badge.enRetard ? ' en-retard' : '') + '">' + ech(Core.dateEnMots(t, ou.maintenant)) + '</span>' : '') +
       '<span class="carte-titre">' + ech(apercu.titre) + '</span>' +
       (apercu.suite ? '<span class="carte-suite">' + ech(apercu.suite) + '</span>' : '') +
       '<span class="carte-bas">' +
-      (!ou.partout && t.cible !== ou.projet
+      (ditProjet
         ? '<span class="carte-projet" style="--teinte:' + ech(couleurProjet(t.cible)) + '">' + ech(t.cible_nom) + '</span>' : '') +
-      (ou.ditColonne && (c || ou.partout) ? '<span class="carte-colonne" style="--teinte:' + ech(c ? Core.teinteColonne(c) : '#34505A') + '">' +
+      (ou.ditColonne && (c || ou.partout || ou.trouve) ? '<span class="carte-colonne" style="--teinte:' + ech(c ? Core.teinteColonne(c) : '#34505A') + '">' +
         ech(c ? Core.nomColonne(c) : 'Rendez-vous') + '</span>' : '') +
-      (badge ? '<span class="carte-date' + (badge.enRetard ? ' en-retard' : '') + '">' + ech(badge.texte) + '</span>' : '') +
-      (t.rappel ? '<span class="carte-rappel" role="img" aria-label="Rappel sur l\'accueil du Cockpit"></span>' : '') +
-      (liens ? '<span>' + pluriel(liens, 'lien') + '</span>' : '') + '</span></button></article>'
+      (badge && !ou.jour ? '<span class="carte-date' + (badge.enRetard ? ' en-retard' : '') + '">' + ech(badge.texte) + '</span>' : '') +
+      // Sur « Aujourd'hui », le bloc « Rappels » le dit déjà.
+      (t.rappel && !ou.jour ? '<span class="carte-rappel" role="img" aria-label="Rappel sur l\'accueil du Cockpit"></span>' : '') +
+      (liens ? '<span>' + pluriel(liens, 'lien') + '</span>' : '') + '</span></button>' +
+      (ou.jour ? '<button type="button" class="tache-faire" data-action="ticket-rond" data-uuid="' + ech(t.uuid) + '" aria-pressed="' + fait +
+        '" aria-label="' + ech(motRond(fait) + ' : ' + apercu.titre) + '">' + motRond(fait) + '</button>' : '') + '</article>'
     );
   }
+
+  function motRond(fait) { return fait ? '✓ Fait' : 'C\'est fait'; }
 
   function boutonEchanger(libelle) {
     return (
@@ -1706,6 +1805,8 @@
     var filtres = defilementFiltres();
     liste.innerHTML = listeNotes();
     defilementFiltres(filtres);
+    var chiffre = document.getElementById('chiffre-jour');
+    if (chiffre) chiffre.innerHTML = chiffreDuJour();
   }
 
   // ==========================================================================
@@ -2542,9 +2643,10 @@
   // stockage date d'avant : le montrer effacerait les derniers mots.
   var ecritures = 0;
 
-  // `neuf` : il vient de naître d'une note. Sans `note`, une page blanche, neuve elle aussi.
-  function ouvrirNote(note, neuf) {
-    if (!estDessus()) S.sorte = S.vues[S.ecran] ? S.ecran : 'notes';
+  // `neuf` : il vient de naître d'une note. Sans `note`, une page blanche, neuve elle aussi. `sorte` : ce que
+  // c'est, quand l'écran ne le dit pas (« Aujourd'hui » mélange tout).
+  function ouvrirNote(note, neuf, sorte) {
+    if (!estDessus()) S.sorte = sorte || (S.vues[S.ecran] && S.ecran !== 'jour' ? S.ecran : 'notes');
     if (S.vues[S.ecran]) S.vues[S.ecran].defilement = window.scrollY;
     // Au retour, elle doit se voir : pas sous « Archivées » ni « De côté ».
     if (!note) S.vues[S.sorte].rangees = false;
@@ -3190,9 +3292,10 @@
   }
 
   function marquerRond(uuid, fait) {
-    racine().querySelectorAll('.tache-rond').forEach(function (rond) {
+    racine().querySelectorAll('.tache-rond, .tache-faire').forEach(function (rond) {
       if (rond.dataset.uuid !== uuid) return;
       rond.setAttribute('aria-pressed', String(fait));
+      if (rond.classList.contains('tache-faire')) rond.textContent = motRond(fait);
       rond.parentNode.classList.toggle('carte-tache-faite', fait);
     });
   }
@@ -4280,8 +4383,21 @@
       ouvrirNote(null);
       (document.getElementById('idee-titre') || champRiche()).focus();
     } else if (action === 'note-ouvrir') {
-      var ouverte = dansLaListe(S.ecran, el.dataset.uuid);
-      if (ouverte) ouvrirNote(ouverte);
+      var sorte = el.dataset.sorte || S.ecran;
+      var ouverte = dansLaListe(sorte, el.dataset.uuid);
+      if (ouverte) ouvrirNote(ouverte, false, sorte);
+    } else if (action === 'chercher-partout') {
+      // Les mots suivent ; l'onglet d'où l'on vient garde les siens.
+      S.vues.jour.recherche = S.vues[S.ecran].recherche;
+      S.vues.jour.trouve = null;
+      S.ecran = 'jour';
+      render();
+      window.scrollTo(0, 0);
+      accorderHistorique();
+    } else if (action === 'jour-sorte') {
+      S.vues.jour.trouve = el.dataset.cle || null;
+      repeindreListe();
+      window.scrollTo(0, 0);
     } else if (action === 'note-dicter') {
       dicter();
     } else if (action === 'note-epingler') {
@@ -4566,7 +4682,108 @@
     }
   }
 
+  // ---- Ouvert par un raccourci de l'icône, ou par « Partager » d'une autre appli (25-12-2026) ----
+  //
+  // Le service worker met le texte partagé de côté (`sw.js`), l'application en fait une note. À ne pas défaire :
+  //  - la copie de côté ne se jette qu'une fois la note au stockage ;
+  //  - la note porte l'identifiant du partage : reprise deux fois, elle reste une seule note, et ce qu'on y a
+  //    corrigé entre-temps ne bouge pas ;
+  //  - ce qui attend se reprend à CHAQUE ouverture, pas seulement à celle du partage.
+  var PARTAGES = 'cockpit-partages';
+  // Ce que demande l'adresse : 'note', 'jour', 'liste', 'partage', ou `null`.
+  var demande = null;
+
+  function lireDemande() {
+    demande = new URLSearchParams(location.search).get('ouvrir');
+    if (demande === 'jour') S.ecran = 'jour';
+    if (demande === 'liste') {
+      S.ecran = 'courses';
+      S.vueCourses = 'liste';
+    }
+    // Rechargée plus tard, l'application ne rejoue pas la demande. Un texte derrière « # », lui, garde son
+    // adresse jusqu'à ce qu'il soit une note.
+    if (location.search && !partageDeLAdresse()) history.replaceState(null, '', location.pathname);
+  }
+
+  // ⚠️ Une adresse s'écrit aussi à la main : ce qui n'a pas la forme d'un partage ne devient pas une note.
+  function partageDeLAdresse() {
+    if (demande !== 'partage' || location.hash.length < 2) return null;
+    try {
+      var p = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+      return /^[0-9a-f-]{36}$/.test(p.uuid) && !isNaN(Date.parse(p.recu_le)) ? p : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Rend la note, ou `null` si le partage ne contenait rien.
+  function noterPartage(p) {
+    var texte = Core.texteDuPartage(p);
+    var deja = dansLaListe('notes', p.uuid);
+    if (deja || Core.noteVide(texte)) return Promise.resolve(deja);
+    var recu = new Date(p.recu_le);
+    // Le texte est dans la naissance : si une autre fenêtre vient de créer la note, la sienne reste.
+    return Store.ecrireNote(p.uuid, {}, {
+      texte: texte, date: Core.dateISO(recu), cree_le: Core.horodatage(recu), epinglee: false, cible: null, cible_nom: '',
+    }).then(function (note) {
+      retenir(note, 'notes');
+      return note;
+    });
+  }
+
+  // Tout ce qui attend, le plus ancien d'abord. Rend les notes, sans les partages vides.
+  function prendrePartages() {
+    var notes = [];
+    function suivre(attendus) {
+      return attendus.reduce(function (suite, a) {
+        return suite.then(function () { return noterPartage(a.partage); }).then(function (note) {
+          if (note) notes.push(note);
+          return a.jeter();
+        });
+      }, Promise.resolve());
+    }
+    var ecrit = partageDeLAdresse();
+    return suivre(!ecrit ? [] : [{
+      partage: ecrit, jeter: function () { history.replaceState(null, '', location.pathname); },
+    }]).then(function () {
+      return global.caches ? caches.has(PARTAGES) : false;
+    }).then(function (attente) {
+      if (!attente) return null;
+      return caches.open(PARTAGES).then(function (cache) {
+        return cache.keys().then(function (cles) {
+          return Promise.all(cles.map(function (cle) {
+            return cache.match(cle).then(function (r) { return r.json(); }).then(function (partage) {
+              return { partage: partage, jeter: function () { return cache.delete(cle); } };
+              // Un seul illisible ne retient pas les autres.
+            }).catch(function () { return null; });
+          }));
+        });
+      }).then(function (attendus) {
+        return suivre(attendus.filter(Boolean));
+      });
+    }).then(function () { return notes; });
+  }
+
+  // Une fois tout chargé. Une fiche à moitié remplie, revenue à l'ouverture, reste devant.
+  function repondreDemande() {
+    var occupe = estDessus();
+    return prendrePartages().then(function (notes) {
+      var derniere = notes[notes.length - 1];
+      if (derniere && !occupe) ouvrirNote(derniere, false, 'notes');
+      if (derniere) signalerSucces(notes.length === 1 ? 'Enregistré dans tes notes.' : pluriel(notes.length, 'note') + ' enregistrées.');
+      else if (demande === 'partage') signalerErreur('Rien à enregistrer : ce partage ne contenait pas de texte.');
+      else if (demande === 'note' && !occupe) {
+        ouvrirNote(null, false, 'notes');
+        champRiche().focus();
+      }
+    }).catch(function (e) {
+      signalerErreur('Le texte partagé n\'est pas encore une note. Il est gardé, et reviendra à la prochaine ouverture. ' +
+        String((e && e.message) || e));
+    });
+  }
+
   function demarrer() {
+    lireDemande();
     // Un rendu qui lève laisse l'écran PRÉCÉDENT en place, sans un mot : sur un téléphone,
     // sans console, cela se voit comme « je clique et il ne se passe rien ». On rend donc
     // toute erreur non rattrapée VISIBLE — c'est le seul canal de diagnostic ici.
@@ -4751,7 +4968,7 @@
       effacerMessage();
       if (champ.id === 'notes-recherche') {
         var vue = S.vues[S.ecran];
-        if (vue.recherche.trim() === '') vue.projetCherche = null;
+        if (vue.recherche.trim() === '') vue.projetCherche = vue.trouve = null;
         vue.recherche = champ.value;
         repeindreListe();
         return;
@@ -4847,8 +5064,9 @@
       .then(function () {
         S.pret = true;
         render();
-        echanger();
+        return repondreDemande();
       })
+      .then(function () { echanger(); })
       .catch(function (e) {
         signalerErreur('Stockage local indisponible : ' + String(e.message || e));
       });

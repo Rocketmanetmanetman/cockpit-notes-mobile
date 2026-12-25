@@ -726,6 +726,102 @@
           [{ texte: '02/01/2027 à 11:59', enRetard: true }, false, null]);
       });
 
+      // ---- « Aujourd'hui », chercher partout, partager (25-12-2026) ----
+
+      // Vendredi 25 décembre 2026, midi.
+      var NOEL = new Date(2026, 11, 25, 12, 0);
+
+      function jour(tickets, projets, quand) {
+        var p = Core.pageDuJour(tickets, COLONNES, projets || [], quand || NOEL);
+        return [noms(p.aujourdhui), noms(p.retard), noms(p.venir), p.rappels.map(function (g) { return g.titre + ' : ' + noms(g.tickets); }).join(' | ')];
+      }
+
+      function pour(uuid, date, plus) {
+        return tick(uuid, uuid, 'a1', Object.assign({ date_nature: 'echeance', date_valeur: date }, plus));
+      }
+
+      test('aujourd\'hui : chaque date à sa place, les rendez-vous d\'abord, le retard le plus récent en tête', function () {
+        egal(jour([
+          pour('journee', '2026-12-25'), rdv('soir', '2026-12-25 18:00'), rdv('matin', '2026-12-25 09:00'),
+          pour('vieux', '2026-11-02'), rdv('hier', '2026-12-24 10:00'), pour('apres', '2027-01-03'), rdv('demain', '2026-12-26 08:00'),
+          pour('sans', null), tick('rien', 'rien', 'a1'),
+        ]), ['matin soir journee', 'hier vieux', 'demain apres', '']);
+        egal(jour([rdv('tard', '2026-12-25 00:05')], [], new Date(2026, 11, 25, 0, 1))[0], 'tard', 'juste après minuit');
+      });
+
+      test('à venir : quatorze jours, et toujours la prochaine date même lointaine', function () {
+        egal(jour([pour('a', '2027-01-08'), pour('b', '2027-01-09')])[2], 'a', 'le quatorzième jour compte, pas le quinzième');
+        egal(jour([pour('mai', '2027-05-20'), pour('juin', '2027-06-20')])[2], 'mai');
+        // Le 28 mars 2027, une nuit n'a que 23 heures : le compte de jours n'en perd pas.
+        egal(jour([pour('x', '2027-03-21'), pour('y', '2027-04-03'), pour('z', '2027-04-04')], [], new Date(2027, 2, 20, 23, 30))[2], 'x y');
+      });
+
+      test('ni fait, ni jeté, ni archivé, ni deux fois', function () {
+        egal(jour([
+          pour('fait', '2026-12-25', { colonne: 'f' }), pour('jete', '2026-12-25', { etat: 'corbeille' }), rdv('archive', '2026-12-25 10:00', { etat: 'archivee' }),
+          tick('rappelFait', 'x', 'f', { rappel: true }), pour('lesDeux', '2026-12-25', { rappel: true }),
+        ]), ['lesDeux', '', '', '']);
+      });
+
+      test('rappels : par projet dans l\'ordre des projets, puis comme leurs colonnes ; daté trop loin, il reste un rappel', function () {
+        var r = { rappel: true };
+        egal(jour([
+          tick('c', 'c', 'b', Object.assign({ cible: 'proj:2' }, r)), tick('b2', 'b', 'a2', r), tick('b1', 'a', 'a1', Object.assign({ ordre: 2 }, r)), tick('b0', 'a', 'a1', Object.assign({ ordre: 1 }, r)),
+          tick('orphelin', 'o', null, Object.assign({ cible: 'proj:9', cible_nom: 'Parti' }, r)), pour('proche', '2026-12-30'), pour('loin', '2027-05-01', r),
+        ], [{ cle: 'proj:2', nom: 'Été', couleur: '#000000' }, { cle: 'proj:1', nom: 'Maison', couleur: '#ffffff' }]),
+        ['', '', 'proche', 'Été : c | Maison : loin b0 b1 b2 | Parti : orphelin']);
+      });
+
+      test('une date en mots : hier, demain, le jour de la semaine, puis le mois, puis l\'année', function () {
+        function mots(date) { return Core.dateEnMots(date.length > 10 ? rdv('x', date) : pour('x', date), NOEL); }
+        egal(['2026-12-25', '2026-12-26 10:30', '2026-12-24', '2026-12-29 12:30', '2026-12-20', '2027-01-01', '2027-01-05 11:30', '2027-12-01'].map(mots),
+          ['Aujourd\'hui', 'Demain à 10:30', 'Hier', 'Mardi 29 à 12:30', 'Dimanche 20', 'Vendredi 1er janvier', 'Mardi 5 janvier à 11:30', 'Mercredi 1er décembre 2027']);
+      });
+
+      function partout(mots, plus) {
+        var r = Core.chercherPartout(Object.assign({ tickets: [], idees: [], notes: [], colonnes: COLONNES, categories: [] }, plus), mots);
+        return [noms(r.tickets), noms(r.idees), noms(r.notes)];
+      }
+
+      test('chercher partout : les trois sortes ensemble, sans accents, tous les mots exigés', function () {
+        var quoi = {
+          tickets: [tick('t', 'Réparer le vélo', 'a1'), tick('t2', 'Vélo\nla selle', 'b', { cible: 'proj:2', cible_nom: 'Été' })],
+          idees: [tick('i', 'Un clip à vélo', null, { categorie: 'cat' })], notes: [tick('n', 'Balade\nen VÉLO', null)],
+          categories: [rang('cat', 'Refrains', H1, { cible: 'proj:1' })],
+        };
+        egal(partout('velo', quoi).map(function (t) { return t.split(' ').sort().join(' '); }), ['t t2', 'i', 'n']);
+        egal(partout('velo repar', quoi), ['t', '', '']);
+        egal([partout('achats', quoi), partout('refrain', quoi), partout('ete', quoi), partout('zzz', quoi)], [['t', '', ''], ['', 'i', ''], ['t2', '', ''], ['', '', '']], 'colonne, catégorie, projet');
+        egal(partout('exemple.fr inox', { tickets: [tick('l', 'Vis', 'a1', { liens: [{ libelle: 'inox', url: 'https://exemple.fr/v' }] })] })[0], 'l', 'un lien');
+        egal(partout('gras mot', { notes: [tick('m', 'un **gras** mot', null)] })[2], 'm', 'la mise en forme ne gêne pas');
+      });
+
+      test('chercher partout : le titre d\'abord, puis la page, puis le fini ; ni corbeille ni ticket archivé', function () {
+        var quoi = {
+          tickets: [tick('fini', 'clou', 'f', { modifie_le: H2 }), tick('page', 'x\nclou', 'a1', { modifie_le: H2 }), tick('vieux', 'clou', 'a1', { modifie_le: '2026-01-01T00:00:00.000Z' }), tick('titre', 'clou', 'a1'),
+            tick('jete', 'clou', 'a1', { etat: 'corbeille' }), tick('archive', 'clou', 'a1', { etat: 'archivee' })],
+          notes: [tick('rangee', 'clou', null, { etat: 'archivee', modifie_le: H2 }), tick('ici', 'x\nclou', null), tick('jetee', 'clou', null, { etat: 'corbeille' })],
+        };
+        egal(partout('clou', quoi), ['titre vieux page fini', '', 'ici rangee']);
+      });
+
+      test('le passage trouvé se montre quand il est plus loin que le début', function () {
+        var longue = 'Titre\nun\ndeux\ntrois\nquatre\n' + new Array(30).join('mot ') + 'le Girofle caché\nla suite';
+        egal(Core.apercuTrouve(longue, 'titre').suite, Core.apercuCarte(longue).suite, 'visible : rien ne change');
+        var vu = Core.apercuTrouve(longue, 'girofle');
+        egal([vu.titre, vu.suite.length < 80, /^… mot .*le Girofle caché\nla suite$/.test(vu.suite)], ['Titre', true, true]);
+      });
+
+      test('partager : titre, texte et adresse en une note, sans rien redire', function () {
+        function note(titre, texte, adresse) { return Core.texteDuPartage({ titre: titre, texte: texte, adresse: adresse }); }
+        egal(note('Un article', 'https://exemple.fr/a', ''), 'Un article\nhttps://exemple.fr/a');
+        egal(note('Un article', 'Un article https://exemple.fr/a', ''), 'Un article https://exemple.fr/a');
+        egal(note('https://exemple.fr/a', '', 'https://exemple.fr/a'), 'https://exemple.fr/a');
+        egal(note('Titre', 'texte', 'https://exemple.fr/a'), 'Titre\ntexte\nhttps://exemple.fr/a');
+        egal(note('Deux\nlignes', ' suite\r\nfin ', ''), 'Deux lignes\nsuite\nfin');
+        egal([Core.noteVide(note('', '  ', '')), Core.noteVide(note())], [true, true]);
+      });
+
       test('dates : une heure universelle passe à l\'heure d\'ici, une heure d\'ici ne bouge pas', function () {
         egal(Core.dateHeure('2026-12-24 14:07:31'), '24/12/2026 à 14:07');
         var d = new Date(2026, 6, 1, 23, 5);

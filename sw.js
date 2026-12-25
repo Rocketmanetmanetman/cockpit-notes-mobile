@@ -1,15 +1,20 @@
 // sw.js — service worker de l'application mobile de notes.
 //
-// Deux règles, et rien d'autre :
+// Trois règles, et rien d'autre :
 //  1. **Hors-ligne d'abord** : la coquille est pré-mise en cache et servie depuis le cache.
 //  2. **Il ne touche JAMAIS IndexedDB.** Une mise à jour de l'application ne peut donc pas
-//     perdre une note. Le cache ne contient que des fichiers statiques.
+//     perdre une note. Le cache de la coquille ne contient que des fichiers statiques.
+//  3. **Un texte partagé depuis une autre appli est mis de côté AVANT que l'application s'ouvre**,
+//     dans un cache à lui (`PARTAGES`). L'application en fait une note, et ne le jette qu'ensuite.
 //
 // ⚠ **VERSION À INCRÉMENTER À CHAQUE PUBLICATION.** Sans cela, le service worker re-sert sa
 // copie et la mise à jour ne parvient jamais au téléphone — le piège de développement le
 // plus coûteux de ce genre d'application. `mobile/publier.ps1` refuse de publier tant que
 // cette version n'a pas changé.
-var CACHE = 'cockpit-notes-v36';
+var CACHE = 'cockpit-notes-v37';
+// ⚠ Jamais effacé par une mise à jour, et jamais nommé `cockpit-notes-…` : l'application lit sa version
+// dans le nom de l'autre.
+var PARTAGES = 'cockpit-partages';
 
 var COQUILLE = [
   './',
@@ -21,6 +26,9 @@ var COQUILLE = [
   './manifest.webmanifest',
   './icon.svg',
   './icon-maskable.svg',
+  './raccourci-note.png',
+  './raccourci-jour.png',
+  './raccourci-liste.png',
 ];
 
 self.addEventListener('install', function (evenement) {
@@ -39,7 +47,7 @@ self.addEventListener('activate', function (evenement) {
     caches.keys().then(function (cles) {
       return Promise.all(
         cles.map(function (cle) {
-          return cle === CACHE ? null : caches.delete(cle);
+          return cle === CACHE || cle === PARTAGES ? null : caches.delete(cle);
         }),
       );
     }).then(function () {
@@ -61,10 +69,33 @@ self.addEventListener('notificationclick', function (evenement) {
   );
 });
 
+// Un texte partagé (`share_target` du manifeste). Il ne va jamais au réseau : mis de côté ici, puis
+// l'application s'ouvre et le prend. Si même cela échoue, il voyage dans l'adresse, derrière le « # », que
+// le navigateur garde pour lui.
+function garderPartage(requete) {
+  var partage = { uuid: self.crypto.randomUUID(), recu_le: new Date().toISOString(), titre: '', texte: '', adresse: '' };
+  return requete.formData().then(function (recu) {
+    ['titre', 'texte', 'adresse'].forEach(function (champ) { partage[champ] = String(recu.get(champ) || ''); });
+    return caches.open(PARTAGES);
+  }).then(function (cache) {
+    return cache.put('./partages/' + partage.uuid, new Response(JSON.stringify(partage)));
+  }).then(function () { return ''; }, function () {
+    return '#' + encodeURIComponent(JSON.stringify(partage));
+  }).then(function (suite) {
+    return Response.redirect(new URL('./?ouvrir=partage' + suite, self.location.href).href, 303);
+  });
+}
+
 self.addEventListener('fetch', function (evenement) {
-  if (evenement.request.method !== 'GET') return;
+  var requete = evenement.request;
+  if (requete.method === 'POST' && requete.url === new URL('./partage', self.location.href).href) {
+    evenement.respondWith(garderPartage(requete));
+    return;
+  }
+  if (requete.method !== 'GET') return;
   evenement.respondWith(
-    caches.match(evenement.request).then(function (reponse) {
+    // `./?ouvrir=…` (raccourcis, partage) est la même page que `./`.
+    caches.match(requete, { ignoreSearch: requete.mode === 'navigate' }).then(function (reponse) {
       if (reponse) return reponse;
       return fetch(evenement.request)
         .then(function (reseau) {

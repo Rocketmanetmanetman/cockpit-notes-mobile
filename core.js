@@ -917,6 +917,164 @@
     };
   }
 
+  // ---- « Aujourd'hui » (25-12-2026) ----
+
+  var JOURS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  // Jusqu'où va « À venir ».
+  var JOURS_A_VENIR = 14;
+
+  // De combien de jours une date est devant nous. ⚠️ Compté sur le calendrier, à midi : entre deux minuits,
+  // un changement d'heure ferait 23 ou 25 heures.
+  function joursAvant(iso, maintenant) {
+    var visee = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)), 12);
+    var ici = new Date(maintenant.getFullYear(), maintenant.getMonth(), maintenant.getDate(), 12);
+    return Math.round((visee - ici) / 86400000);
+  }
+
+  // La date d'un ticket en mots : « Demain à 10:30 », « Mardi 29 » dans la semaine, « Mardi 5 janvier » plus
+  // loin. L'année, quand elle ne va plus de soi.
+  function dateEnMots(t, maintenant) {
+    var iso = t.date_valeur.slice(0, 10);
+    var ecart = joursAvant(iso, maintenant);
+    var d = new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
+    var jour = JOURS_FR[d.getDay()] + ' ' + (d.getDate() === 1 ? '1er' : d.getDate()) +
+      (Math.abs(ecart) < 7 ? '' : ' ' + MOIS_FR[d.getMonth()]) + (Math.abs(ecart) > 300 ? ' ' + d.getFullYear() : '');
+    var mots = ecart === 0 ? 'Aujourd\'hui' : ecart === 1 ? 'Demain' : ecart === -1 ? 'Hier' : jour[0].toUpperCase() + jour.slice(1);
+    return mots + (t.date_nature === 'rdv' ? ' à ' + t.date_valeur.slice(11, 16) : '');
+  }
+
+  // Ce que montre « Aujourd'hui ». Un ticket fait ou jeté n'y est pas, et aucun n'y est deux fois : la date
+  // passe avant le rappel. Un rendez-vous de ce matin reste dans « aujourd'hui », en rouge.
+  function pageDuJour(tickets, colonnes, projets, maintenant) {
+    var index = indexColonnes(colonnes);
+    var jour = dateISO(maintenant);
+    var page = { aujourdhui: [], retard: [], venir: [], rappels: [] };
+    var rappels = [];
+    var futurs = [];
+    tickets.forEach(function (t) {
+      var c = t.etat === 'active' ? colonneDe(t, index) : null;
+      if (t.etat !== 'active' || (c && c.terminale)) return;
+      var date = t.date_nature && t.date_valeur ? t.date_valeur.slice(0, 10) : '';
+      if (date === jour) page.aujourdhui.push(t);
+      else if (date && date < jour) page.retard.push(t);
+      else if (date) futurs.push(t);
+      else if (t.rappel) rappels.push(t);
+    });
+    // La prochaine date se montre toujours, même lointaine : sans elle, on croirait qu'il n'y en a pas.
+    futurs.sort(parDate).forEach(function (t, rang) {
+      if (rang === 0 || joursAvant(t.date_valeur.slice(0, 10), maintenant) <= JOURS_A_VENIR) page.venir.push(t);
+      else if (t.rappel) rappels.push(t);
+    });
+    // Les rendez-vous d'abord, à leur heure ; ce qui est pour la journée ensuite.
+    page.aujourdhui.sort(function (a, b) {
+      return a.date_nature !== b.date_nature ? (a.date_nature === 'rdv' ? -1 : 1) : parDate(a, b);
+    });
+    page.retard.sort(function (a, b) { return parDate(b, a); });
+
+    function rangDe(t) {
+      var c = colonneDe(t, index);
+      return !c ? -1 : typeof c.ordre === 'number' ? c.ordre : Infinity;
+    }
+    var noms = projets.map(function (p) { return p.cle; });
+    rappels.forEach(function (t) { if (noms.indexOf(t.cible) === -1) noms.push(t.cible); });
+    page.rappels = noms.map(function (cle) {
+      var siens = rappels.filter(function (t) { return t.cible === cle; });
+      var projet = projets.filter(function (p) { return p.cle === cle; })[0];
+      return {
+        titre: projet ? projet.nom : (siens[0] && siens[0].cible_nom) || 'Sans projet',
+        couleur: projet && projet.couleur,
+        tickets: siens.sort(function (a, b) { return rangDe(a) !== rangDe(b) ? rangDe(a) - rangDe(b) : parOrdre(a, b); }),
+      };
+    }).filter(function (g) { return g.tickets.length > 0; });
+    return page;
+  }
+
+  // ---- Chercher partout (25-12-2026) ----
+
+  function motsDe(recherche) {
+    return replierTexte(recherche).split(/\s+/).filter(Boolean);
+  }
+
+  // Un texte ne se replie qu'une fois : le refaire à chaque lettre tapée se sentirait. Un objet corrigé est un
+  // objet neuf, sa copie d'avant s'oublie avec lui.
+  var REPLIS = new WeakMap();
+  function texteReplie(n) {
+    if (!REPLIS.has(n)) {
+      var liens = (n.liens || []).map(function (l) { return (l.libelle || '') + ' ' + (l.url || ''); }).join(' ');
+      REPLIS.set(n, replierTexte(texteNuRiche(n.texte) + '\n' + liens));
+    }
+    return REPLIS.get(n);
+  }
+
+  // Tickets, idées et notes, de tous les projets. `quoi` : { tickets, idees, notes, colonnes, categories }.
+  // Dans chaque sorte : ce qui porte tous les mots dans son titre, puis le reste, puis ce qui est fait, mis de
+  // côté ou archivé ; le plus récent d'abord. La corbeille ne se cherche pas.
+  function chercherPartout(quoi, recherche) {
+    var mots = motsDe(recherche);
+    var index = indexColonnes(quoi.colonnes);
+    function trouver(liste, ou, range) {
+      var trouves = [];
+      liste.forEach(function (n) {
+        if (n.etat !== 'active' && n.etat !== 'archivee') return;
+        var place = ou(n);
+        var contenu = texteReplie(n) + '\n' + replierTexte((n.cible_nom || '') + ' ' + place);
+        if (!mots.every(function (mot) { return contenu.indexOf(mot) !== -1; })) return;
+        var titre = replierTexte(apercuCarte(n.texte).titre);
+        var rang = range(n) ? 2 : mots.every(function (mot) { return titre.indexOf(mot) !== -1; }) ? 0 : 1;
+        trouves.push({ n: n, rang: rang });
+      });
+      return trouves.sort(function (a, b) { return a.rang !== b.rang ? a.rang - b.rang : plusRecent(a.n, b.n); })
+        .map(function (t) { return t.n; });
+    }
+    function deCote(n) { return n.etat === 'archivee'; }
+    function categories(n) {
+      return quoi.categories.filter(function (c) { return c.cible === n.cible; });
+    }
+    return {
+      // Un ticket archivé au PC ne se voit nulle part au téléphone.
+      tickets: trouver(quoi.tickets.filter(function (t) { return t.etat === 'active'; }), function (t) {
+        var c = colonneDe(t, index);
+        return c ? nomColonne(c) + ' ' + (c.famille || '') : 'RDV rendez-vous';
+      }, function (t) {
+        var c = colonneDe(t, index);
+        return !!c && c.terminale;
+      }),
+      idees: trouver(quoi.idees, function (n) { return (categorieDe(n, categories(n)) || {}).libelle || ''; }, deCote),
+      notes: trouver(quoi.notes, function () { return ''; }, deCote),
+    };
+  }
+
+  // Ce que montre la carte d'une chose trouvée : son début, ou le passage où est le mot quand il est plus loin.
+  function apercuTrouve(texte, recherche) {
+    var apercu = apercuCarte(texte);
+    var lignes = lignesParlantes(texte);
+    var visible = replierTexte(lignes.slice(0, 4).map(function (l) { return l.slice(0, 100); }).join('\n'));
+    var caches = motsDe(recherche).filter(function (mot) { return visible.indexOf(mot) === -1; });
+    for (var i = 0; caches.length > 0 && i < lignes.length; i++) {
+      var ligne = replierTexte(lignes[i]);
+      var ici = caches.filter(function (mot) { return ligne.indexOf(mot) !== -1; })[0];
+      if (!ici) continue;
+      var ou = ligne.indexOf(ici);
+      var debut = ou > 60 ? lignes[i].lastIndexOf(' ', ou - 30) + 1 : 0;
+      return { titre: apercu.titre, suite: '… ' + [lignes[i].slice(debut)].concat(lignes.slice(i + 1, i + 4)).join('\n') };
+    }
+    return apercu;
+  }
+
+  // ---- Un texte partagé depuis une autre appli (25-12-2026) ----
+
+  // Titre, texte et adresse en un seul texte de note, sans rien redire. ⚠️ Sur Android, l'adresse arrive dans le
+  // texte, parfois dans le titre, et le champ « adresse » reste vide.
+  function texteDuPartage(p) {
+    function propre(v) { return String(v || '').replace(/\r\n?/g, '\n').trim(); }
+    var titre = propre(p.titre).replace(/\s*\n\s*/g, ' ');
+    var texte = propre(p.texte);
+    var adresse = propre(p.adresse);
+    if (texte.indexOf(titre) !== -1) titre = '';
+    if (texte.indexOf(adresse) !== -1 || titre.indexOf(adresse) !== -1) adresse = '';
+    return pucerRiche([titre, texte, adresse].filter(Boolean).join('\n'));
+  }
+
   // Les projets de ces notes, avec leur nombre : le nom dans l'ordre, « Sans projet » à la fin.
   function projetsDe(notes) {
     var vus = {};
@@ -2363,6 +2521,11 @@
     chargeTicket: chargeTicket,
     chargeIdee: chargeIdee,
     ficheDepuisCharge: ficheDepuisCharge,
+    pageDuJour: pageDuJour,
+    dateEnMots: dateEnMots,
+    chercherPartout: chercherPartout,
+    apercuTrouve: apercuTrouve,
+    texteDuPartage: texteDuPartage,
     texteDe: texteDe,
     colonnesCiblables: colonnesCiblables,
     categoriesDe: categoriesDe,

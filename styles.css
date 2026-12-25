@@ -59,6 +59,11 @@ body {
   text-transform: uppercase;
 }
 
+/* « Aujourd'hui », le plus long des titres, à côté de l'état des échanges. */
+.marque-longue {
+  letter-spacing: 0.5px;
+}
+
 /* Version réellement servie : discrète, mais toujours là — c'est le seul moyen, depuis le
    téléphone, de savoir si une mise à jour est bien arrivée. */
 .version {
@@ -93,22 +98,56 @@ body {
   bottom: 0;
   z-index: 5;
   display: flex;
-  gap: 6px;
   background: var(--ardoise);
-  padding: 0 12px env(safe-area-inset-bottom, 0px);
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
 }
 
+/* Cinq onglets de même largeur, d'un bord à l'autre et sans vide entre eux : à 360 px, chacun en a 72.
+   Celui d'« Aujourd'hui » porte un dessin, son nom étant trop long pour la taille des autres. */
 .onglet {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
   font: inherit;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   color: rgba(243, 237, 227, 0.7);
   background: none;
   border: none;
   border-top: 4px solid transparent;
-  padding: 14px 4px 16px;
+  padding: 4px 0 6px;
   cursor: pointer;
+}
+
+.onglet-jour .onglet-nom {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.onglet-dessin {
+  position: relative;
+  height: 24px;
+}
+
+.onglet-chiffre {
+  position: absolute;
+  top: -5px;
+  left: 17px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  color: var(--encre);
+  background: #d6a62a;
+  border-radius: 999px;
 }
 
 .onglet-actif {
@@ -436,7 +475,7 @@ body {
 .boutons-flottants {
   position: fixed;
   right: 16px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 78px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 82px);
   z-index: 6;
   display: flex;
   align-items: flex-end;
@@ -1092,6 +1131,103 @@ code {
   height: 10px;
   border-radius: 50%;
   background: var(--sauge);
+}
+
+/* ---- « Aujourd'hui », et ce que « Chercher partout » trouve ---- */
+
+.groupe-jour {
+  margin-top: 24px;
+}
+
+.titre-jour {
+  margin: 0 0 10px;
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.jour-vide {
+  margin: 0;
+  color: rgba(38, 40, 42, 0.62);
+}
+
+/* Toute la carte ouvre le ticket, sauf « C'est fait », posé dans son coin. */
+.carte-jour {
+  position: relative;
+}
+
+.carte-jour .tache-corps {
+  padding: 12px 14px;
+}
+
+/* Datée, sa date en mots et l'heure de sa dernière correction tiennent sur la même ligne. */
+.carte-datee .date-objet {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+
+.carte-jour .carte-titre {
+  -webkit-line-clamp: 3;
+}
+
+.carte-jour .carte-suite {
+  -webkit-line-clamp: 2;
+}
+
+.carte-jour .carte-bas {
+  min-height: 44px;
+  padding-right: 122px;
+}
+
+.carte-quand {
+  padding-right: 110px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ardoise);
+}
+
+.carte-quand.en-retard {
+  color: #9e2f2a;
+}
+
+.tache-faire {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  min-height: 44px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--sauge);
+  border: none;
+  border-radius: 12px;
+  padding: 0 16px;
+  cursor: pointer;
+}
+
+.tache-faire[aria-pressed="true"] {
+  color: var(--ardoise);
+  background: rgba(124, 155, 134, 0.24);
+}
+
+.vers-partout {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.vers-partout button {
+  min-height: 46px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ardoise);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: none;
+  padding: 0 4px;
+  cursor: pointer;
 }
 
 /* ---- Un ticket ouvert : ce qui se règle autour du texte ---- */

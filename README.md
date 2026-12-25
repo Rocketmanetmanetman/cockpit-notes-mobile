@@ -19,6 +19,14 @@ seuls tant que l'application est ouverte.
 Même note, même idée ou même ticket corrigé des deux côtés : **la plus récente gagne**, selon l'heure de modification.
 La version qui perd est gardée par le PC.
 
+## « Partager » et l'appui long
+
+« Partager » → « Notes », dans une autre appli, crée une note. Le texte ne passe par aucun réseau : le service
+worker le met de côté, l'application en fait une note à l'ouverture, réseau ou non. L'appui long sur l'icône
+propose « Nouvelle note », « Aujourd'hui » et « Ma liste ». ⚠️ Android n'ajoute ces deux nouveautés à une
+application déjà installée qu'après un moment : Chrome vérifie au plus une fois par jour, puis attend que
+l'application soit fermée et le téléphone branché, en Wi-Fi.
+
 ## Sans liaison, ou si le relais tombe
 
 1. Tu écris des notes sur le téléphone, hors-ligne. Chacune porte un UUID et se range dans
@@ -109,9 +117,10 @@ npx vite mobile --port 5174 --strictPort
 | `core.js` | **Logique pure** : dates, UUID, contrat de fichiers, lecture des référentiels. Sans état, sans DOM, sans stockage — c'est ce qui la rend testable seule. |
 | `store.js` | **Stockage** IndexedDB. Rien n'est jamais purgé : une note supprimée change d'état. Toute écriture de note passe par `ecrireNote`, qui la date après la version corrigée. |
 | `app.js` | **Interface** : un état unique, un rendu complet, une délégation d'événements. |
-| `sw.js` | Service worker hors-ligne. **Ne touche jamais IndexedDB.** |
+| `sw.js` | Service worker hors-ligne. **Ne touche jamais IndexedDB.** Met de côté un texte partagé avant que l'application s'ouvre. |
 | `tests.html` | Harnais de tests de `core.js` (ouvrir la page : le bilan est en haut). |
-| `index.html`, `styles.css`, `manifest.webmanifest`, `icon*.svg` | Coquille, thème tactile, installabilité. |
+| `index.html`, `styles.css`, `manifest.webmanifest`, `icon*.svg` | Coquille, thème tactile, installabilité, partage et raccourcis. |
+| `raccourci-*.png` | Icônes de l'appui long. Android refuse le SVG ici ; dessinées par `raccourcis.mjs`, qui ne se publie pas. |
 
 ---
 
