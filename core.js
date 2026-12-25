@@ -1304,7 +1304,8 @@
 
   function niveauPuceRiche(ligne) {
     for (var n = NIVEAUX_RICHES - 1; n >= 0; n--) {
-      if (ligne.indexOf(PUCES_RICHES[n]) === 0) return n;
+      // Une puce vide en fin de texte perd son espace à l'enregistrement : « • » seul en est encore une.
+      if (ligne.indexOf(PUCES_RICHES[n]) === 0 || ligne === PUCES_RICHES[n].trimEnd()) return n;
     }
     return -1;
   }
@@ -1417,13 +1418,16 @@
       .join('\n');
   }
 
+  /** Le texte nu d'une ligne : sans marqueur de style, puce comprise. */
+  function ligneNueRiche(l) {
+    if (l.type === 'trait') return SEPARATEUR;
+    return (l.niveau === -1 ? '' : PUCES_RICHES[l.niveau]) + l.plat;
+  }
+
   /** Le texte débarrassé de ses marqueurs de style (pour un EXTRAIT). */
   function texteNuRiche(texte) {
     return lireModeleRiche(texte)
-      .map(function (l) {
-        if (l.type === 'trait') return '—';
-        return (l.niveau === -1 ? '' : PUCES_RICHES[l.niveau]) + l.plat;
-      })
+      .map(function (l) { return l.type === 'trait' ? '—' : ligneNueRiche(l); })
       .join('\n');
   }
 
@@ -1501,6 +1505,17 @@
     return { type: 'texte', niveau: niveau, plat: '', marques: [] };
   }
 
+  function niveauDeRiche(ligne) {
+    return ligne && ligne.type === 'texte' ? ligne.niveau : -1;
+  }
+
+  /** Les sous-puces suivent leur mère : après `rang`, celles plus profondes que `plancher` bougent de `cran`. */
+  function entrainerRiche(lignes, rang, plancher, cran) {
+    for (var i = rang + 1; niveauDeRiche(lignes[i]) > plancher; i++) {
+      lignes[i].niveau = Math.max(0, Math.min(NIVEAUX_RICHES - 1, lignes[i].niveau + cran));
+    }
+  }
+
   function bornerRiche(lignes, position) {
     var ligne = Math.max(0, Math.min(lignes.length - 1, position.ligne));
     return { ligne: ligne, plat: Math.max(0, Math.min(longueurRiche(lignes[ligne]), position.plat)) };
@@ -1527,9 +1542,12 @@
     var teteMarques = premiere.type === 'trait' ? [] : premiere.marques.slice(0, debut.plat).map(copierMarque);
     var queuePlat = derniere.type === 'trait' ? '' : derniere.plat.slice(fin.plat);
     var queueMarques = derniere.type === 'trait' ? [] : derniere.marques.slice(fin.plat).map(copierMarque);
-    var niveau = premiere.type === 'trait'
-      ? (derniere.type === 'trait' ? -1 : derniere.niveau)
-      : premiere.niveau;
+    var origine = niveauDeRiche(derniere);
+    // Une ligne vide effacée devant une puce ne lui prend pas sa puce.
+    var efface = premiere.type === 'trait' ||
+      (premiere.niveau === -1 && tetePlat === '' && queuePlat !== '');
+    var niveau = efface ? origine : premiere.niveau;
+    if (origine !== -1) entrainerRiche(apres, -1, origine, niveau - origine);
     var fusion = {
       type: 'texte',
       niveau: niveau,
@@ -1546,6 +1564,25 @@
     if (ligne.type === 'trait') return marqueVide();
     var voisin = ligne.marques[plat - 1] || ligne.marques[plat] || marqueVide();
     return copierMarque(voisin);
+  }
+
+  /**
+   * Le texte qu'emporte une copie, puces comprises ; la moins profonde repart du bord. `null` = une seule
+   * ligne, ou pas de puce : la copie ordinaire suffit.
+   */
+  function copierPucesRiches(lignes, debut, fin) {
+    var prises = lignes.slice(debut.ligne, fin.ligne + 1);
+    var niveaux = prises.map(niveauDeRiche).filter(function (n) { return n !== -1; });
+    if (prises.length < 2 || !niveaux.length) return null;
+    var bord = Math.min.apply(null, niveaux);
+    return prises.map(function (l, i) {
+      if (l.type === 'trait') return ligneNueRiche(l);
+      return ligneNueRiche({
+        type: 'texte',
+        niveau: l.niveau === -1 ? -1 : l.niveau - bord,
+        plat: l.plat.slice(i ? 0 : debut.plat, i === prises.length - 1 ? fin.plat : undefined),
+      });
+    }).join('\n');
   }
 
   /** Une puce écrite à la main ou venue d'ailleurs : un tiret, une étoile ou un point, puis du texte. */
@@ -1616,14 +1653,14 @@
   }
 
   /**
-   * « - » puis une espace en tête d'une ligne ordinaire : la ligne devient une puce. À demander juste
+   * « - » ou « * » puis une espace en tête d'une ligne ordinaire : la ligne devient une puce. À demander juste
    * après une INSERTION, jamais après un effacement. `null` = rien à faire. (`\s` : en bout de ligne, le
    * navigateur écrit une espace insécable.)
    */
   function puceTapeeRiche(lignes, debut, fin) {
     var ligne = lignes[debut.ligne];
     if (!memePositionRiche(debut, fin) || debut.plat !== 2) return null;
-    if (ligne.type === 'trait' || ligne.niveau !== -1 || !/^-\s/.test(ligne.plat)) return null;
+    if (ligne.type === 'trait' || ligne.niveau !== -1 || !/^[-*]\s/.test(ligne.plat)) return null;
     var base = copierLignesRiches(lignes);
     base[debut.ligne] = { type: 'texte', niveau: 0, plat: ligne.plat.slice(2), marques: ligne.marques.slice(2) };
     var arrivee = { ligne: debut.ligne, plat: 0 };
@@ -1641,6 +1678,7 @@
     var cible = base.lignes[point.ligne];
     if (cible.type !== 'trait' && enchainer && cible.niveau >= 0 && cible.plat.trim() === '') {
       base.lignes[point.ligne] = ligneVideRiche(cible.niveau - 1);
+      entrainerRiche(base.lignes, point.ligne, cible.niveau, -1);
       var sortie = { ligne: point.ligne, plat: 0 };
       return { lignes: base.lignes, debut: sortie, fin: sortie };
     }
@@ -1666,18 +1704,28 @@
   }
 
   /**
-   * Un cran de plus (`sens = 1`) ou de moins (`sens = -1`) sur les puces touchées.
-   * `null` = aucune ne peut bouger (ligne ordinaire, ou bord de la liste).
+   * Un cran de plus (`sens = 1`) ou de moins (`sens = -1`), comme dans Keep : la puce emmène ses
+   * sous-puces, et n'avance jamais de plus d'un cran sous celle du dessus — la première d'une liste ne
+   * se décale donc pas. `null` = rien ne peut bouger.
    */
   function decalerRiche(lignes, debut, fin, sens) {
     var base = copierLignesRiches(lignes);
     var bouge = false;
     for (var i = debut.ligne; i <= fin.ligne; i++) {
-      var ligne = base[i];
-      if (!ligne || ligne.type === 'trait' || ligne.niveau === -1) continue;
-      var vise = ligne.niveau + sens;
-      if (vise < 0 || vise >= NIVEAUX_RICHES) continue;
-      ligne.niveau = vise;
+      if (niveauDeRiche(base[i]) === -1) continue;
+      // Les puces sélectionnées d'affilée bougent ensemble.
+      var tete = i;
+      while (i < fin.ligne && niveauDeRiche(base[i + 1]) !== -1) i++;
+      var paquet = base.slice(tete, i + 1).filter(function (l) { return sens === 1 || l.niveau > 0; });
+      if (!paquet.length) continue;
+      var plancher = Math.min.apply(null, paquet.map(niveauDeRiche));
+      if (sens === 1) {
+        var profond = Math.max.apply(null, paquet.map(niveauDeRiche));
+        for (var k = i + 1; niveauDeRiche(base[k]) > plancher; k++) profond = Math.max(profond, base[k].niveau);
+        if (niveauDeRiche(base[tete]) > niveauDeRiche(base[tete - 1]) || profond === NIVEAUX_RICHES - 1) continue;
+      }
+      entrainerRiche(base, i, plancher, sens);
+      paquet.forEach(function (l) { l.niveau += sens; });
       bouge = true;
     }
     return bouge ? { lignes: base, debut: debut, fin: fin } : null;
@@ -1692,6 +1740,10 @@
     }
     if (!touchees.length) return { lignes: base, debut: debut, fin: fin };
     var toutesAPuce = touchees.every(function (i) { return base[i].niveau >= 0; });
+    if (toutesAPuce) {
+      var plancher = Math.min.apply(null, touchees.map(function (i) { return base[i].niveau; }));
+      entrainerRiche(base, touchees[touchees.length - 1], plancher, -1 - plancher);
+    }
     touchees.forEach(function (i) {
       base[i].niveau = toutesAPuce ? -1 : (base[i].niveau >= 0 ? base[i].niveau : 0);
     });
@@ -1800,26 +1852,41 @@
     return auMoinsUn;
   }
 
+  /** Efface la sélection, rien de plus. */
+  function supprimerSelectionRiche(lignes, debut, fin) {
+    var base = retirerPlageRiche(lignes, debut, fin);
+    return { lignes: base.lignes, debut: base.point, fin: base.point };
+  }
+
   /**
-   * Retour arrière en TÊTE de ligne. Deux cas seulement, ceux qu'un navigateur ferait mal :
-   * une puce recule d'un niveau (puis perd sa puce), et un trait se supprime d'un coup.
-   * `null` partout ailleurs — le retour arrière ordinaire reste celui du navigateur.
+   * Retour arrière (`sens = -1`) et Suppr (`sens = 1`), quand ils touchent aux LIGNES : le navigateur, lui,
+   * laisserait des puces fantômes. En tête de puce, on recule d'un niveau, puis la puce s'en va ; en tête
+   * d'une ligne ordinaire, elle rejoint celle du dessus ; un trait se supprime d'un coup.
+   * `null` au milieu d'une ligne : l'effacement ordinaire reste celui du navigateur.
    */
-  function retourArriereRiche(lignes, debut, fin) {
-    if (!memePositionRiche(debut, fin) || debut.plat !== 0) return null;
+  function effacerRiche(lignes, debut, fin, sens) {
+    if (debut.ligne !== fin.ligne) return supprimerSelectionRiche(lignes, debut, fin);
+    if (!memePositionRiche(debut, fin)) return null;
+    var ligne = debut.ligne;
+    if (sens === 1) {
+      if (debut.plat < longueurRiche(lignes[ligne]) || ligne === lignes.length - 1) return null;
+      return supprimerSelectionRiche(lignes, debut, { ligne: ligne + 1, plat: 0 });
+    }
+    if (debut.plat !== 0) return null;
     var base = copierLignesRiches(lignes);
-    var cible = base[debut.ligne];
-    if (cible && cible.type === 'texte' && cible.niveau >= 0) {
+    var cible = base[ligne];
+    if (cible.type === 'texte' && cible.niveau >= 0) {
+      entrainerRiche(base, ligne, cible.niveau, -1);
       cible.niveau -= 1;
       return { lignes: base, debut: debut, fin: debut };
     }
-    var precedente = base[debut.ligne - 1];
-    if (precedente && precedente.type === 'trait') {
-      base.splice(debut.ligne - 1, 1);
-      var arrivee = { ligne: debut.ligne - 1, plat: 0 };
+    if (ligne === 0) return null;
+    if (base[ligne - 1].type === 'trait') {
+      base.splice(ligne - 1, 1);
+      var arrivee = { ligne: ligne - 1, plat: 0 };
       return { lignes: base, debut: arrivee, fin: arrivee };
     }
-    return null;
+    return supprimerSelectionRiche(lignes, { ligne: ligne - 1, plat: longueurRiche(base[ligne - 1]) }, debut);
   }
 
   // ============================================================================
@@ -2322,7 +2389,9 @@
     insererTraitRiche: insererTraitRiche,
     basculerStyleRiche: basculerStyleRiche,
     styleActifRiche: styleActifRiche,
-    retourArriereRiche: retourArriereRiche,
+    effacerRiche: effacerRiche,
+    supprimerSelectionRiche: supprimerSelectionRiche,
+    copierPucesRiches: copierPucesRiches,
     // Courses (18-08-2026) — 5ᵉ onglet.
     parseCourses: parseCourses,
     voletDe: voletDe,

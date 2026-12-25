@@ -2684,6 +2684,9 @@
       plage.setEnd(b.noeud, b.decalage);
       selection.removeAllRanges();
       selection.addRange(plage);
+      // Repeindre a perdu le défilement du clavier : on ramène la ligne écrite sous les yeux.
+      var porteur = b.noeud.nodeType === 1 ? b.noeud : b.noeud.parentElement;
+      porteur.closest('li, p').scrollIntoView({ block: 'nearest' });
     } catch (e) {
       /* une position impossible ne doit jamais casser la saisie */
     }
@@ -2721,7 +2724,21 @@
     return true;
   }
 
-  // « - » puis une espace fait une puce.
+  // Retour arrière (-1) ou Suppr (1), quand il touche aux lignes. Dit s'il s'en est chargé.
+  function effacerLignes(sens) {
+    return gesteRiche(function (c) { return Core.effacerRiche(c.lignes, c.debut, c.fin, sens); });
+  }
+
+  // Ce qu'une copie emporte : le texte AVEC ses puces, que le moteur oublie (elles sont dessinées, pas
+  // écrites). `null` = une seule ligne, ou pas de puce : la copie ordinaire suffit.
+  function copieRiche() {
+    var champ = champRiche();
+    if (!champ || !champ.contains(window.getSelection().anchorNode)) return null;
+    var c = etatRiche();
+    return Core.copierPucesRiches(c.lignes, c.debut, c.fin);
+  }
+
+  // « - » ou « * » puis une espace fait une puce.
   function puceAuTiret() {
     return gesteRiche(function (c) { return Core.puceTapeeRiche(c.lignes, c.debut, c.fin); });
   }
@@ -5012,14 +5029,9 @@
         gesteRiche(function (c) { return Core.entreeRiche(c.lignes, c.debut, c.fin, !e.shiftKey); });
         return;
       }
-      if (e.key === 'Backspace') {
-        var courant = etatRiche();
-        if (!courant) return;
-        var suite = Core.retourArriereRiche(courant.lignes, courant.debut, courant.fin);
-        if (!suite) return; // retour arrière ordinaire : celui du moteur
-        e.preventDefault();
-        rangerTexteRiche(champ, Core.ecrireModeleRiche(suite.lignes));
-        peindreRiche(suite.lignes, Core.bornerRiche(suite.lignes, suite.debut), Core.bornerRiche(suite.lignes, suite.fin));
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        // Sans effet sur les lignes, l'effacement reste celui du moteur.
+        if (effacerLignes(e.key === 'Delete' ? 1 : -1)) e.preventDefault();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -5029,6 +5041,29 @@
           outilRicheAgir(touche === 'b' ? 'gras' : 'italique');
         }
       }
+    });
+    // Un clavier d'écran ne dit pas toujours quelle touche il presse : mêmes gestes, demandés autrement.
+    // (Quand `keydown` s'en est déjà chargé, rien n'arrive ici.)
+    racine().addEventListener('beforeinput', function (e) {
+      if (e.target !== champRiche() || !e.cancelable || e.isComposing) return;
+      var fait = false;
+      if (e.inputType === 'insertParagraph') {
+        fait = gesteRiche(function (c) { return Core.entreeRiche(c.lignes, c.debut, c.fin); });
+      } else if (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteByCut') {
+        fait = effacerLignes(-1);
+      }
+      if (fait) e.preventDefault();
+    });
+    ['copy', 'cut'].forEach(function (nom) {
+      racine().addEventListener(nom, function (e) {
+        var texte = e.target.closest && e.target.closest('.champ-riche-js') ? copieRiche() : null;
+        if (texte === null) return;
+        e.preventDefault();
+        e.clipboardData.setData('text/plain', texte);
+        if (nom === 'cut') {
+          gesteRiche(function (c) { return Core.supprimerSelectionRiche(c.lignes, c.debut, c.fin); });
+        }
+      });
     });
     // Un clavier qui compose tout ce qu'il écrit : repeindre pendant qu'il compose le perdrait.
     racine().addEventListener('compositionend', function (e) {

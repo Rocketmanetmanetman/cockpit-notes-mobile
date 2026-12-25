@@ -1347,6 +1347,12 @@ h2.titre-idee {
   pointer-events: none;
 }
 
+/* La ligne qu'on écrit ne se cache ni sous la barre et ses outils, ni sous les gestes du bas. */
+.saisie-riche .tr-p,
+.saisie-riche .tr-item {
+  scroll-margin: 124px 0 72px;
+}
+
 /* La page d'une note : le texte grandit, c'est la page qui défile. */
 .saisie-note {
   min-height: 46vh;

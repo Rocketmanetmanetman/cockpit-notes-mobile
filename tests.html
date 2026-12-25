@@ -1019,6 +1019,7 @@
         egal(jouer('• un', function (l) { return Core.entreeRiche(l, P(0, 3), P(0, 3)); }), '• un\n• ');
         egal(jouer('  ◦ ', function (l) { return Core.entreeRiche(l, P(0, 0), P(0, 0)); }), '• ');
         egal(jouer('• ', function (l) { return Core.entreeRiche(l, P(0, 0), P(0, 0)); }), '');
+        egal(jouer('• a\n  ◦ \n    ▪ b\n  ◦ c', function (l) { return Core.entreeRiche(l, P(1, 0), P(1, 0)); }), '• a\n• \n  ◦ b\n  ◦ c');
       });
 
       test('Entrée au milieu d\'un gras referme et rouvre les marqueurs', function () {
@@ -1026,17 +1027,32 @@
       });
 
       test('Niveaux : les boutons avancent et reculent, et s\'arrêtent aux bords', function () {
-        egal(jouer('• un', function (l) { return Core.decalerRiche(l, P(0, 1), P(0, 1), 1); }), '  ◦ un');
-        egal(jouer('  ◦ un', function (l) { return Core.decalerRiche(l, P(0, 1), P(0, 1), -1); }), '• un');
-        egal(jouer('• un', function (l) { return Core.decalerRiche(l, P(0, 1), P(0, 1), -1); }), null);
-        egal(jouer(Core.PUCES_RICHES[5] + 'un', function (l) { return Core.decalerRiche(l, P(0, 1), P(0, 1), 1); }), null);
-        egal(jouer('un', function (l) { return Core.decalerRiche(l, P(0, 1), P(0, 1), 1); }), null);
+        function tab(texte, de, a, sens) {
+          return jouer(texte, function (l) { return Core.decalerRiche(l, P(de, 0), P(a, 0), sens); });
+        }
+        egal(tab('• a\n• un', 1, 1, 1), '• a\n  ◦ un');
+        egal(tab('  ◦ un', 0, 0, -1), '• un');
+        egal(tab('• un', 0, 0, -1), null);
+        egal(tab(Core.PUCES_RICHES[5] + 'a\n' + Core.PUCES_RICHES[5] + 'un', 1, 1, 1), null);
+        egal(tab('un', 0, 0, 1), null);
+        // Comme dans Keep, et comme au PC (`banc_texte_riche.cjs`, A6.8 à A6.14).
+        egal(tab('• un', 0, 0, 1), null, 'la première ne se décale pas');
+        egal(tab('texte\n• un', 1, 1, 1), null, 'la première après un texte non plus');
+        egal(tab('• a\n  ◦ b', 1, 1, 1), null, 'pas plus d\'un cran');
+        egal(tab('• z\n• a\n• b', 1, 2, 1), '• z\n  ◦ a\n  ◦ b');
+        egal(tab('• a\n• b\n  ◦ c\n    ▪ d\n• e', 1, 1, 1), '• a\n  ◦ b\n    ▪ c\n      • d\n• e');
+        egal(tab('• a\n  ◦ b\n    ▪ c\n  ◦ e', 1, 1, -1), '• a\n• b\n  ◦ c\n  ◦ e');
+        egal(tab(Core.PUCES_RICHES[4] + 'a\n' + Core.PUCES_RICHES[4] + 'b\n' + Core.PUCES_RICHES[5] + 'c', 1, 1, 1), null);
+        egal(tab('• a\n  ◦ b\n    ▪ c\n    ▪ d', 0, 2, -1), '• a\n• b\n  ◦ c\n  ◦ d');
+        egal(tab('• a\n  ◦ b', 0, 0, -1), null);
+        egal(tab('• a\n    ▪ b', 1, 1, -1), '• a\n  ◦ b', 'niveau sauté');
       });
 
       test('Puce : le bouton pose, retire, et complète les lignes sans puce', function () {
         egal(jouer('un', function (l) { return Core.basculerPuceRiche(l, P(0, 0), P(0, 0)); }), '• un');
         egal(jouer('• un', function (l) { return Core.basculerPuceRiche(l, P(0, 0), P(0, 0)); }), 'un');
         egal(jouer('• a\nb', function (l) { return Core.basculerPuceRiche(l, P(0, 0), P(1, 1)); }), '• a\n• b');
+        egal(jouer('• a\n  ◦ b\n    ▪ c', function (l) { return Core.basculerPuceRiche(l, P(0, 0), P(0, 0)); }), 'a\n• b\n  ◦ c');
       });
 
       test('Styles : pose, retrait, cumul, et le mot sous le curseur', function () {
@@ -1060,10 +1076,26 @@
       });
 
       test('Retour arrière en tête de ligne : puce, puis trait, puis la main au moteur', function () {
-        egal(jouer('  ◦ ab', function (l) { return Core.retourArriereRiche(l, P(0, 0), P(0, 0)); }), '• ab');
-        egal(jouer('• ab', function (l) { return Core.retourArriereRiche(l, P(0, 0), P(0, 0)); }), 'ab');
-        egal(jouer(Core.SEPARATEUR + '\nab', function (l) { return Core.retourArriereRiche(l, P(1, 0), P(1, 0)); }), 'ab');
-        egal(jouer('ab', function (l) { return Core.retourArriereRiche(l, P(0, 1), P(0, 1)); }), null);
+        function gommer(texte, l, p, sens, l2, p2) {
+          return jouer(texte, function (m) {
+            return Core.effacerRiche(m, P(l, p), P(l2 === undefined ? l : l2, p2 === undefined ? p : p2), sens);
+          });
+        }
+        egal(gommer('  ◦ ab', 0, 0, -1), '• ab');
+        egal(gommer('• ab', 0, 0, -1), 'ab');
+        egal(gommer(Core.SEPARATEUR + '\nab', 1, 0, -1), 'ab');
+        egal([gommer('ab', 0, 1, -1), gommer('ab', 0, 0, -1), gommer('ab', 0, 1, 1), gommer('ab', 0, 2, 1), gommer('ab', 0, 0, -1, 0, 2)], [null, null, null, null, null]);
+        egal(gommer('• a\n  ◦ b\n    ▪ c', 1, 0, -1), '• a\n• b\n  ◦ c', 'les sous-puces suivent');
+        egal(gommer('• a\n  ◦ un\nbas', 2, 0, -1), '• a\n  ◦ unbas');
+        egal(gommer('• un\n  ◦ deux\n    ▪ trois\n• quatre', 0, 2, 1), '• undeux\n  ◦ trois\n• quatre', 'pas de puce fantôme');
+        egal(gommer('\n• a', 0, 0, 1), '• a');
+        egal(gommer('• un\n  ◦ deux\n    ▪ trois\nbas', 0, 1, -1, 1, 3), '• ux\n  ◦ trois\nbas');
+        egal(gommer('titre\n• a', 0, 0, -1, 1, 1), '');
+      });
+
+      test('une puce vide qui a perdu son espace à l\'enregistrement en est encore une', function () {
+        egal(Core.PUCES_RICHES.map(function (m) { return Core.niveauPuceRiche(m.trimEnd()); }), [0, 1, 2, 3, 4, 5]);
+        egal(Core.ecrireModeleRiche(Core.lireModeleRiche('• a\n  ◦')), '• a\n  ◦ ');
       });
 
       test('Collage : texte brut, multiligne, et style hérité du voisin de gauche', function () {
@@ -1101,6 +1133,7 @@
         egal(tiret('- un **mot**'), '• un **mot**');
         egal(tiret('- a\n- b', 1), '- a\n• b');
         egal(Core.puceTapeeRiche(Core.lireModeleRiche('- a'), P(0, 2), P(0, 2)).debut, P(0, 0));
+        egal(Core.ecrireModeleRiche(Core.puceTapeeRiche(Core.lireModeleRiche('* a'), P(0, 2), P(0, 2)).lignes), '• a', 'l\'étoile aussi');
         egal([tiret('- ab', 0, 3), tiret('a- b'), tiret('• - b')], [null, null, null]);
         egal(Core.puceTapeeRiche(Core.lireModeleRiche('- ab'), P(0, 2), P(0, 4)), null);
       });
